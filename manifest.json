@@ -1,6 +1,6 @@
 {
   "name": "DSPRemoteSaves",
-  "version_number": "2.2.1",
+  "version_number": "2.2.2",
   "website_url": "https://github.com/AimsCloudDrive/DSPRemoteSaves",
   "description": "Manual cloud save sync (F8 panel) with SM2/SM4 encrypted transfer. Requires a self-hosted acc-server. | 游戏内手动云存档同步面板，需自建服务端。",
   "dependencies": [
