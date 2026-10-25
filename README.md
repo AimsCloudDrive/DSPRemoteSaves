@@ -2,6 +2,19 @@
 
 戴森球计划（Dyson Sphere Program）的 BepInEx 云存档插件 + 全新 Rust 后端，采用国密算法（SM2/SM3/SM4）保护账号密码传输，支持多版本存档、网页管理端与用户门户。
 
+> **这不是开箱即用的插件** —— 它需要连接一台自建的 `acc-server` 才能工作。
+> **Not plug-and-play: this mod requires a self-hosted `acc-server` backend.**
+> 没有配置服务器地址时，游戏内面板会提示「未配置服务器地址」。服务端部署见 [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)。
+
+## 安装 / Installation
+
+1. 安装 BepInEx（Thunderstore 上为 `xiaoye97-BepInEx`；手动装则把 `BepInEx/`、`winhttp.dll`、`doorstop_config.ini` 放到游戏根目录）
+2. 把 `DSPRemoteSaves.dll` 放进 `BepInEx/plugins/DSPRemoteSaves/`
+3. 启动游戏，按 `F1` 打开配置，填写 `Server → Remote ServerURL`、`User → Username`、`User → Password`
+4. 按 `F8` 打开云存档同步面板
+
+用 r2modman 安装会自动带上 BepInEx 依赖，装完只需填服务器信息即可。
+
 ## 功能
 
 - **游戏内手动同步**：按 `F8`（或 `F1` → 云存档同步面板）打开定稿面板，逐行选择上传/下载；行内显示进度、剩余时间并可随时取消。**不再在启动/退出时自动传输**

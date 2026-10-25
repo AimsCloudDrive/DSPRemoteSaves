@@ -11,6 +11,7 @@ using System.IO;
 using System.Reflection;
 using System.Threading.Tasks;
 using UnityEngine;
+using HarmonyLib;
 using System.Collections;
 using System.Threading;
 using System.Collections.Concurrent;
@@ -40,6 +41,8 @@ namespace DSPRemoteSaves
         private ConfigEntry<int> configMaxChunkParallelUploadCount;
         private ConfigEntry<KeyCode> configPanelHotkey;
         private ConfigEntry<int> configAutoRefreshSeconds;
+        private ConfigEntry<bool> configBlockGameInput;
+        private ConfigEntry<float> configPanelOpacity;
         #endregion Config Settings
 
         /// <summary>云端与本地时间戳比较时允许的误差（毫秒）</summary>
@@ -63,6 +66,9 @@ namespace DSPRemoteSaves
         private string _lastServerError;
         internal string LastServerError => _lastServerError;
 
+        /// <summary>面板不透明度（0.35~1），由配置 Appearance/PanelOpacity 提供</summary>
+        internal float PanelOpacity => configPanelOpacity?.Value ?? 0.45f;
+
         public void Awake()
         {
             try
@@ -73,6 +79,7 @@ namespace DSPRemoteSaves
                 RefreshHttpClient();
 
                 _panel = new SavePanel(this);
+                InitInputGuard();
             }
             catch (Exception ex)
             {
@@ -111,7 +118,39 @@ namespace DSPRemoteSaves
             configAutoRefreshSeconds = Config.Bind("Performance", "AutoRefresh(s)", 30,
                 new ConfigDescription("面板打开时的自动刷新间隔（秒），0 表示不自动刷新", new AcceptableValueRange<int>(0, 300)));
 
+            configBlockGameInput = Config.Bind("General", "BlockGameInput", true,
+                new ConfigDescription("面板打开时完全屏蔽游戏的鼠标/键盘输入（若出现面板操作异常可改为 false）"));
+
+            configPanelOpacity = Config.Bind("Appearance", "PanelOpacity", 0.45f,
+                new ConfigDescription("面板不透明度：0.35 最通透（接近游戏原生面板的玻璃感），1.0 完全不透明",
+                    new AcceptableValueRange<float>(0.35f, 1f)));
+
             Config.Save();
+        }
+
+        private Harmony _harmony;
+
+        /// <summary>
+        /// 面板打开期间屏蔽游戏对 UnityEngine.Input 的读取。DSP 的主菜单/建造界面是自绘的，
+        /// 直接读 Input.mousePosition 判断 hover，只禁用 EventSystem 挡不住它们。
+        /// 这里只改返回值，不动游戏逻辑，关闭面板即恢复。
+        /// </summary>
+        private void InitInputGuard()
+        {
+            try
+            {
+                GameInputGuard.AllowKey = key =>
+                    key == KeyCode.Escape || key == configPanelHotkey.Value;
+                GameInputGuard.Enabled = configBlockGameInput.Value;
+
+                _harmony = new Harmony(GUID);
+                _harmony.PatchAll(typeof(GameInputGuard));
+                Logger.LogInfo("输入屏蔽补丁已应用（面板打开时游戏不响应鼠标与键盘）");
+            }
+            catch (Exception ex)
+            {
+                Logger.LogWarning($"输入屏蔽补丁未生效（面板内仍可能影响游戏操作）: {ex.Message}");
+            }
         }
 
         /// <summary>
@@ -227,6 +266,8 @@ namespace DSPRemoteSaves
         public void OnDestroy()
         {
             // 关闭面板并取消未完成的传输；HttpClient 交给进程回收，避免退出时卡住
+            try { _harmony?.UnpatchSelf(); } catch { }
+            GameInputGuard.Active = false;
             _panel?.Shutdown();
             Logger.LogInfo("RemoteSaves unloaded");
         }
@@ -457,7 +498,9 @@ namespace DSPRemoteSaves
         private Dictionary<string, FileInfo> GetLocalFileIndex()
         {
             var savePath = GetSavePath();
-            var index = new Dictionary<string, FileInfo>();
+            // 必须忽略大小写：本地按小写做键（o1.dsv），而云端保留原始大小写（O1.dsv），
+            // 用默认比较器会让 O1.dsv / 02.dsv 这类带大写字母的存档匹配不到本地文件
+            var index = new Dictionary<string, FileInfo>(StringComparer.OrdinalIgnoreCase);
 
             if (!Directory.Exists(savePath)) return index;
 
@@ -666,7 +709,7 @@ namespace DSPRemoteSaves
         /// 上传单个存档。onProgress 报告每个分片成功后的字节数（增量），
         /// 取消会中断后续分片并丢弃本次上传会话（服务端按 TTL 清理）。
         /// </summary>
-        private async Task<bool> UploadSingleFile(string filePath, Action<long> onProgress, CancellationToken token)
+        private async Task<bool> UploadSingleFile(string filePath, Action<long> onProgress, Action onMerging, CancellationToken token)
         {
             try
             {
@@ -687,7 +730,8 @@ namespace DSPRemoteSaves
 
                 token.ThrowIfCancellationRequested();
 
-                // 完成上传
+                // 分片已全部送达，接下来是服务端合并：耗时不可预估，单独通知面板切换展示
+                onMerging?.Invoke();
                 return await CompleteUpload(fileId).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
@@ -1676,6 +1720,140 @@ namespace DSPRemoteSaves
             #endregion
 
 
+        }
+        #endregion
+    }
+
+    /// <summary>
+    /// 面板打开期间把 UnityEngine.Input 的读取结果置空，防止鼠标 hover、点击、滚轮和
+    /// 快捷键继续驱动背后的游戏界面。只拦返回值，不改游戏逻辑；关闭面板立即恢复。
+    /// </summary>
+    internal static class GameInputGuard
+    {
+        /// <summary>面板是否打开（由 SavePanel 维护）</summary>
+        internal static bool Active;
+
+        /// <summary>总开关，对应配置 General/BlockGameInput</summary>
+        internal static bool Enabled = true;
+
+        private static bool Blocked
+        {
+            get { return Active && Enabled; }
+        }
+
+        /// <summary>需要放行的按键（面板热键与 Esc），由插件注入</summary>
+        internal static Func<KeyCode, bool> AllowKey;
+
+        private static bool BlockKey(KeyCode key)
+        {
+            if (!Blocked) return false;
+            var allow = AllowKey;
+            return allow == null || !allow(key);
+        }
+
+        #region 键盘
+        [HarmonyPatch(typeof(Input), nameof(Input.GetKey), new[] { typeof(KeyCode) })]
+        [HarmonyPrefix]
+        private static bool GetKeyPrefix(KeyCode __0, ref bool __result)
+        {
+            if (!BlockKey(__0)) return true;
+            __result = false;
+            return false;
+        }
+
+        [HarmonyPatch(typeof(Input), nameof(Input.GetKeyDown), new[] { typeof(KeyCode) })]
+        [HarmonyPrefix]
+        private static bool GetKeyDownPrefix(KeyCode __0, ref bool __result)
+        {
+            if (!BlockKey(__0)) return true;
+            __result = false;
+            return false;
+        }
+
+        [HarmonyPatch(typeof(Input), nameof(Input.GetKeyUp), new[] { typeof(KeyCode) })]
+        [HarmonyPrefix]
+        private static bool GetKeyUpPrefix(KeyCode __0, ref bool __result)
+        {
+            if (!BlockKey(__0)) return true;
+            __result = false;
+            return false;
+        }
+        #endregion
+
+        #region 鼠标按键与滚轮
+        [HarmonyPatch(typeof(Input), nameof(Input.GetMouseButton), new[] { typeof(int) })]
+        [HarmonyPrefix]
+        private static bool GetMouseButtonPrefix(ref bool __result)
+        {
+            if (!Blocked) return true;
+            __result = false;
+            return false;
+        }
+
+        [HarmonyPatch(typeof(Input), nameof(Input.GetMouseButtonDown), new[] { typeof(int) })]
+        [HarmonyPrefix]
+        private static bool GetMouseButtonDownPrefix(ref bool __result)
+        {
+            if (!Blocked) return true;
+            __result = false;
+            return false;
+        }
+
+        [HarmonyPatch(typeof(Input), nameof(Input.GetMouseButtonUp), new[] { typeof(int) })]
+        [HarmonyPrefix]
+        private static bool GetMouseButtonUpPrefix(ref bool __result)
+        {
+            if (!Blocked) return true;
+            __result = false;
+            return false;
+        }
+
+        [HarmonyPatch(typeof(Input), "get_mouseScrollDelta")]
+        [HarmonyPrefix]
+        private static bool MouseScrollDeltaPrefix(ref Vector2 __result)
+        {
+            if (!Blocked) return true;
+            __result = Vector2.zero;
+            return false;
+        }
+
+        [HarmonyPatch(typeof(Input), "get_mousePosition")]
+        [HarmonyPrefix]
+        private static bool MousePositionPrefix(ref Vector3 __result)
+        {
+            if (!Blocked) return true;
+            // 移出屏幕，自绘 UI 的 hover 判断自然失配
+            __result = new Vector3(-10000f, -10000f, 0f);
+            return false;
+        }
+        #endregion
+
+        #region 轴与其他
+        [HarmonyPatch(typeof(Input), nameof(Input.GetAxis), new[] { typeof(string) })]
+        [HarmonyPrefix]
+        private static bool GetAxisPrefix(ref float __result)
+        {
+            if (!Blocked) return true;
+            __result = 0f;
+            return false;
+        }
+
+        [HarmonyPatch(typeof(Input), nameof(Input.GetAxisRaw), new[] { typeof(string) })]
+        [HarmonyPrefix]
+        private static bool GetAxisRawPrefix(ref float __result)
+        {
+            if (!Blocked) return true;
+            __result = 0f;
+            return false;
+        }
+
+        [HarmonyPatch(typeof(Input), "get_anyKeyDown")]
+        [HarmonyPrefix]
+        private static bool AnyKeyDownPrefix(ref bool __result)
+        {
+            if (!Blocked) return true;
+            __result = false;
+            return false;
         }
         #endregion
     }

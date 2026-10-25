@@ -33,16 +33,25 @@ namespace DSPRemoteSaves
             private const float ListH = PanelH - ListY - FooterH;
             private const float Radius = 10f;
 
-            private static readonly Color PanelBg = C(12, 33, 47, 0.96f);
-            private static readonly Color HeaderBg = C(27, 62, 84, 0.98f);
-            private static readonly Color ToolbarBg = C(17, 44, 59, 0.98f);
-            private static readonly Color TableHeadBg = C(15, 38, 52, 0.98f);
-            private static readonly Color FooterBg = C(15, 38, 52, 0.98f);
-            private static readonly Color RowBgA = C(22, 49, 64, 0.72f);
-            private static readonly Color RowBgB = C(18, 42, 56, 0.62f);
-            private static readonly Color RowHover = C(34, 72, 93, 0.78f);
-            private static readonly Color Separator = C(35, 68, 87, 0.55f);
-            private static readonly Color Border = C(48, 84, 105, 0.75f);
+            // 搜索框（工具栏右侧）
+            private const float SearchX = 946f;
+            private const float SearchY = HeaderH + 7f;
+            private const float SearchW = 198f;
+            private const float SearchH = 26f;
+            private const string SearchControl = "dsprs-search";
+
+            // 面板各层底色：alpha 由 RefreshOpacity() 按配置 Appearance/PanelOpacity 动态计算，
+            // 这样遮罩、面板、行背景会一起变透，而不是只把某一层调淡
+            private Color PanelBg = C(12, 33, 47, 0.45f);
+            private Color HeaderBg = C(27, 62, 84, 0.59f);
+            private Color ToolbarBg = C(17, 44, 59, 0.57f);
+            private Color TableHeadBg = C(15, 38, 52, 0.57f);
+            private Color FooterBg = C(15, 38, 52, 0.57f);
+            private Color RowBgA = C(22, 49, 64, 0.18f);
+            private Color RowBgB = C(18, 42, 56, 0.10f);
+            private Color RowHover = C(34, 72, 93, 0.28f);
+            private Color Separator = C(35, 68, 87, 0.27f);
+            private Color Border = C(48, 84, 105, 0.50f);
 
             private static readonly Color TextPrimary = C(232, 241, 246, 1f);
             private static readonly Color TextSecondary = C(154, 178, 192, 1f);
@@ -63,6 +72,11 @@ namespace DSPRemoteSaves
             private static readonly Color ProgressTrack = C(32, 59, 76, 0.9f);
             private static readonly Color ProgressUp = C(97, 203, 224, 1f);
             private static readonly Color ProgressDown = C(227, 182, 120, 1f);
+
+            // 合成阶段（分片传完、服务端合并）单独配色：紫色，与上传青、下载琥珀都区分开
+            private static readonly Color MergeAccent = C(169, 139, 255, 1f);
+            private static readonly Color MergeText = C(206, 192, 250, 1f);
+            private static readonly Color MergeRowBg = C(23, 26, 52, 0.9f);
             #endregion
 
             #region 状态
@@ -94,7 +108,6 @@ namespace DSPRemoteSaves
             private float _contentHeight;
             private DateTime _nextAutoRefreshUtc = DateTime.MaxValue;
             private DateTime _scheduledRefreshUtc = DateTime.MaxValue;
-            private string _quotaText = "—";
             private long _quotaBytes;
             private long _usedBytes;
             private long _reservedBytes;
@@ -103,16 +116,37 @@ namespace DSPRemoteSaves
             private bool _cursorVisible;
             private CursorLockMode _cursorLock;
 
+            // 输入抑制：面板打开期间禁用游戏的 EventSystem 输入模块，
+            // 让点击只落在面板上（类型通过反射获取，避免依赖 UnityEngine.UI）
+            private Behaviour _savedInputModule;
+            private bool _savedInputModuleEnabled;
+            private bool _inputSuppressed;
+            private float _nextInputSuppressAttempt;
+
             // 绘制缓存
             private Font _font;
             private float _scale = 1f;
             private float _builtScale = -1f;
             private float _px;
             private float _py;
+
+            /// <summary>当前生效的不透明度，用于判断配置是否变化</summary>
+            private float _opacityBase = -1f;
+
+            /// <summary>最近一次 OnGUI 的鼠标位置（左上原点）。Input 被屏蔽后用它判断是否在面板上</summary>
+            private Vector2 _lastMouseGui;
+
+            // 窗口拖动：偏移用逻辑像素记录，切分辨率/缩放后仍保持相对位置
+            private float _offsetX;
+            private float _offsetY;
+            private bool _dragging;
+            private Vector2 _dragStartMouse;
+            private Vector2 _dragStartOffset;
             private readonly Dictionary<long, Texture2D> _circleCache = new Dictionary<long, Texture2D>();
             private Texture2D _white;
             private Texture2D _logo;
             private Texture2D _magnifier;
+            private Texture2D _shine;
             private Texture2D _searchBgTex;
             private GUIStyle _styleTitle;
             private GUIStyle _styleSubtitle;
@@ -299,6 +333,74 @@ namespace DSPRemoteSaves
                     // 鼠标停在面板上时不要重建列表，避免点击瞬间行位置变化
                     Refresh();
                 }
+
+                // 模态窗口：清掉本帧鼠标/键盘输入，避免点击和按键继续驱动游戏
+                // （相机旋转、快捷键、直接读 Input 的界面都会被这一句拦下来）
+                Input.ResetInputAxes();
+
+                // 场景切换可能重建 EventSystem，输入模块丢了就重新接管一次（限频）
+                if (_inputSuppressed && _savedInputModule == null &&
+                    Time.unscaledTime >= _nextInputSuppressAttempt)
+                {
+                    _nextInputSuppressAttempt = Time.unscaledTime + 3f;
+                    SuppressGameInput();
+                }
+            }
+
+            /// <summary>
+            /// 面板打开期间关掉游戏 EventSystem 的输入模块，避免点击穿透到背后的
+            /// 主菜单 / 建造界面。类型用反射拿，插件本身不引用 UnityEngine.UI。
+            /// </summary>
+            private void SuppressGameInput()
+            {
+                // 已经拿到模块实例就不用重复查；Unity 销毁过的对象与 null 比较为 true，
+                // 所以场景切换后这里会自动重新接管。
+                if (_inputSuppressed && _savedInputModule != null) return;
+                _inputSuppressed = true;
+                try
+                {
+                    var esType = FindLoadedType("UnityEngine.EventSystems.EventSystem");
+                    if (esType == null) return;
+
+                    var current = esType.GetProperty("current", BindingFlags.Public | BindingFlags.Static)
+                        ?.GetValue(null);
+                    if (current == null) return;
+
+                    var module = esType.GetProperty("currentInputModule")?.GetValue(current) as Behaviour;
+                    if (module == null) return;
+
+                    _savedInputModule = module;
+                    _savedInputModuleEnabled = module.enabled;
+                    module.enabled = false;
+                }
+                catch { }
+            }
+
+            private void RestoreGameInput()
+            {
+                if (!_inputSuppressed) return;
+                _inputSuppressed = false;
+                try
+                {
+                    if (_savedInputModule != null) _savedInputModule.enabled = _savedInputModuleEnabled;
+                }
+                catch { }
+                _savedInputModule = null;
+            }
+
+            private static Type FindLoadedType(string fullName)
+            {
+                var assemblies = AppDomain.CurrentDomain.GetAssemblies();
+                for (int i = 0; i < assemblies.Length; i++)
+                {
+                    try
+                    {
+                        var type = assemblies[i].GetType(fullName, false);
+                        if (type != null) return type;
+                    }
+                    catch { }
+                }
+                return null;
             }
 
             internal void Open()
@@ -310,6 +412,8 @@ namespace DSPRemoteSaves
                 _cursorCaptured = true;
                 _scroll = 0f;
                 _openDropdown = DropdownKind.None;
+                GameInputGuard.Active = true;
+                SuppressGameInput();
                 Refresh();
             }
 
@@ -318,6 +422,8 @@ namespace DSPRemoteSaves
                 if (!_visible) return;
                 _visible = false;
                 _openDropdown = DropdownKind.None;
+                GameInputGuard.Active = false;
+                RestoreGameInput();
                 if (_cursorCaptured)
                 {
                     Cursor.visible = _cursorVisible;
@@ -330,6 +436,8 @@ namespace DSPRemoteSaves
             {
                 CancelAll();
                 _visible = false;
+                GameInputGuard.Active = false;
+                RestoreGameInput();
                 if (_cursorCaptured)
                 {
                     Cursor.visible = _cursorVisible;
@@ -504,7 +612,6 @@ namespace DSPRemoteSaves
                 _quotaBytes = listing.QuotaBytes;
                 _usedBytes = listing.UsedBytes;
                 _reservedBytes = listing.ReservedBytes;
-                _quotaText = _hasQuota ? FormatQuota(_usedBytes + _reservedBytes, _quotaBytes) : "—";
             }
 
             private void RebuildRows(RemoteListing listing, Dictionary<string, FileInfo> local)
@@ -638,7 +745,7 @@ namespace DSPRemoteSaves
                         }
                         catch { }
 
-                        var ok = await _plugin.UploadSingleFile(row.LocalPath, row.AddProgress, token);
+                        var ok = await _plugin.UploadSingleFile(row.LocalPath, row.AddProgress, row.BeginMerging, token);
                         if (!ok)
                         {
                             if (!token.IsCancellationRequested)
@@ -772,6 +879,8 @@ namespace DSPRemoteSaves
                         GUI.depth = 0;
                         _depthRaised = false;
                     }
+                    // 面板已关，别让键盘焦点还挂在搜索框上
+                    if (GUI.GetNameOfFocusedControl() == SearchControl) GUI.FocusControl(null);
                     return;
                 }
 
@@ -785,11 +894,26 @@ namespace DSPRemoteSaves
                 Cursor.visible = true;
                 Cursor.lockState = CursorLockMode.None;
 
-                _px = (Screen.width - PanelW * _scale) * 0.5f;
-                _py = (Screen.height - PanelH * _scale) * 0.5f;
+                // 缓存鼠标位置：面板期间 Input.mousePosition 被 GameInputGuard 屏蔽
+                if (Event.current != null) _lastMouseGui = Event.current.mousePosition;
+
+                UpdateWindowPosition();
+                RefreshOpacity();
                 _blockInput = _openDropdown != DropdownKind.None;
 
-                DrawRect(new Rect(0, 0, Screen.width, Screen.height), new Color(0f, 0f, 0f, 0.42f));
+                // IMGUI 的 TextField 拿到键盘焦点后不会自己松手：点到输入框以外的任何地方
+                // （含面板空白处、列表行、按钮）都主动清一次焦点，避免焦点一直黏在搜索框上
+                if (Event.current != null &&
+                    Event.current.type == EventType.MouseDown &&
+                    GUI.GetNameOfFocusedControl() == SearchControl &&
+                    !R(SearchX, SearchY, SearchW, SearchH).Contains(Event.current.mousePosition))
+                {
+                    GUI.FocusControl(null);
+                }
+
+                // 全屏压暗：跟面板透明度联动，面板越透遮罩越淡，避免"黑玻璃"观感
+                var maskAlpha = 0.10f + 0.22f * Mathf.Max(0f, _opacityBase);
+                DrawRect(new Rect(0, 0, Screen.width, Screen.height), new Color(0f, 0f, 0f, maskAlpha));
 
                 DrawRounded(
                     new Rect(_px - S(3), _py + S(4), S(PanelW) + S(6), S(PanelH) + S(4)),
@@ -804,11 +928,102 @@ namespace DSPRemoteSaves
 
                 // 内容会盖住面板初始边框，最后补一圈直线（圆角处留空）
                 DrawRect(R(Radius, 0, PanelW - Radius * 2, 1), Border);
+                // 顶部一道内高光：半透明面板靠它撑住"玻璃"的边缘感
+                DrawRect(R(Radius + 2, 1, PanelW - (Radius + 2) * 2, 1), C(255, 255, 255, 0.09f));
                 DrawRect(R(Radius, PanelH - 1, PanelW - Radius * 2, 1), Border);
                 DrawRect(R(0, Radius, 1, PanelH - Radius * 2), Border);
                 DrawRect(R(PanelW - 1, Radius, 1, PanelH - Radius * 2), Border);
 
                 DrawDropdown();
+
+                // 面板是模态的：吃掉本轮 GUI 事件，避免点击继续传给其它 IMGUI 界面
+                // （游戏自身的输入在 Tick 里用 Input.ResetInputAxes 拦住）
+                if (Event.current != null &&
+                    Event.current.type != EventType.Layout &&
+                    Event.current.type != EventType.Repaint)
+                {
+                    Event.current.Use();
+                }
+            }
+
+            /// <summary>
+            /// 按配置刷新各层透明度。遮罩、面板底、行背景必须一起变：只调面板底的话，
+            /// 行背景仍会把下方盖住，看起来还是实心的。
+            /// </summary>
+            private void RefreshOpacity()
+            {
+                var a = Mathf.Clamp(_plugin.PanelOpacity, 0.35f, 1f);
+                if (Mathf.Abs(a - _opacityBase) < 0.001f) return;
+                _opacityBase = a;
+
+                PanelBg = C(12, 33, 47, a);
+
+                // 头部/工具栏/页脚比主体略实一点，保证标题和小标签在明亮画面上仍然可读
+                HeaderBg = C(27, 62, 84, Mathf.Min(1f, a + 0.14f));
+                ToolbarBg = C(17, 44, 59, Mathf.Min(1f, a + 0.12f));
+                TableHeadBg = C(15, 38, 52, Mathf.Min(1f, a + 0.12f));
+                FooterBg = C(15, 38, 52, Mathf.Min(1f, a + 0.12f));
+
+                // 行背景压得很淡，靠分隔线区分即可；hover 时才明显
+                RowBgA = C(22, 49, 64, a * 0.40f);
+                RowBgB = C(18, 42, 56, a * 0.22f);
+                RowHover = C(34, 72, 93, a * 0.62f);
+                Separator = C(35, 68, 87, Mathf.Min(1f, a * 0.60f));
+                Border = C(48, 84, 105, Mathf.Min(1f, a * 1.1f));
+            }
+
+            /// <summary>
+            /// 默认居中，拖动后按偏移移动；同时保证窗口至少有一部分留在屏幕内，
+            /// 避免改分辨率后窗口跑到屏幕外再也找不回来。
+            /// </summary>
+            private void UpdateWindowPosition()
+            {
+                var w = PanelW * _scale;
+                var h = PanelH * _scale;
+                var margin = 72f * _scale;
+
+                var minX = -(w - margin);
+                var maxX = Screen.width - margin;
+                var minY = 0f;
+                var maxY = Mathf.Max(0f, Screen.height - margin);
+
+                var baseX = (Screen.width - w) * 0.5f + _offsetX * _scale;
+                var baseY = (Screen.height - h) * 0.5f + _offsetY * _scale;
+
+                _px = maxX > minX ? Mathf.Clamp(baseX, minX, maxX) : minX;
+                _py = maxY > minY ? Mathf.Clamp(baseY, minY, maxY) : minY;
+            }
+
+            /// <summary>标题栏拖动。rect 为可拖区域（已排除关闭按钮）。</summary>
+            private void HandleWindowDrag(Rect rect)
+            {
+                var e = Event.current;
+                if (e == null) return;
+
+                if (!_dragging && e.type == EventType.MouseDown && e.button == 0 &&
+                    rect.Contains(e.mousePosition))
+                {
+                    _dragging = true;
+                    _dragStartMouse = e.mousePosition;
+                    _dragStartOffset = new Vector2(_offsetX, _offsetY);
+                    e.Use();
+                    return;
+                }
+
+                if (_dragging && e.type == EventType.MouseDrag)
+                {
+                    var delta = e.mousePosition - _dragStartMouse;
+                    _offsetX = _dragStartOffset.x + delta.x / _scale;
+                    _offsetY = _dragStartOffset.y + delta.y / _scale;
+                    e.Use();
+                    return;
+                }
+
+                if (_dragging && (e.type == EventType.MouseUp || e.type == EventType.Ignore))
+                {
+                    _dragging = false;
+                    e.Use();
+                }
             }
 
             private float ComputeScale()
@@ -937,6 +1152,9 @@ namespace DSPRemoteSaves
                 DrawRect(new Rect(header.x + S(1), header.y + header.height - S(1), header.width - S(2), S(1)),
                     C(120, 170, 195, 0.22f));
 
+                // 标题栏拖动（右侧留出关闭按钮）
+                HandleWindowDrag(new Rect(header.x, header.y, header.width - S(36), header.height));
+
                 GUI.DrawTexture(R(18, 11, 22, 22), _logo);
                 GUI.Label(R(48, 0, 240, HeaderH), "DSP Remote Saves", _styleTitle);
 
@@ -1020,18 +1238,17 @@ namespace DSPRemoteSaves
                     DrawRounded(refresh, C(255, 255, 255, 0.06f), S(4), null, 0);
                 }
                 GUI.color = _refreshing ? TextFaint : TextSecondary;
-                GUI.Label(refresh, _refreshing ? "刷新中" : "刷新", _styleLegend);
+                GUI.Label(refresh, _refreshing ? "刷新中" : "刷新", _styleButton);
                 GUI.color = prev;
                 if (Click(refresh) && !_refreshing) Refresh();
 
-                // 云空间
-                var quota = _hasQuota ? "云空间 " + _quotaText : "云空间 —";
-                GUI.Label(R(716, HeaderH, 216, ToolbarH), quota, _styleSmallRight);
+                // 云空间：已用 / 总空间 + 使用率进度条
+                DrawQuotaMeter();
 
                 // 搜索框
-                var field = R(946, HeaderH + 7, 198, 26);
-                var focused = GUI.GetNameOfFocusedControl() == "dsprs-search";
-                GUI.SetNextControlName("dsprs-search");
+                var field = R(SearchX, SearchY, SearchW, SearchH);
+                var focused = GUI.GetNameOfFocusedControl() == SearchControl;
+                GUI.SetNextControlName(SearchControl);
                 var next = GUI.TextField(field, _search ?? string.Empty, 80, _styleSearch);
                 if (next != _search)
                 {
@@ -1043,6 +1260,48 @@ namespace DSPRemoteSaves
                 if (string.IsNullOrEmpty(_search) && !focused)
                 {
                     GUI.Label(R(972, HeaderH, 160, ToolbarH), "搜索存档名称", _stylePlaceholder);
+                }
+            }
+
+            /// <summary>
+            /// 工具栏右侧的云空间用量：一行文字"已用 / 总空间"，下面一条细进度条。
+            /// 服务端没给配额（quotaBytes = 0）时退化为只显示已用空间，进度条留空底槽。
+            /// </summary>
+            private void DrawQuotaMeter()
+            {
+                // 右侧留给云空间，左边 662..714 是刷新按钮，两者不能重叠
+                const float areaX = 720f;
+                const float areaW = 212f;
+
+                var used = Math.Max(0L, _usedBytes) + Math.Max(0L, _reservedBytes);
+                var hasTotal = _hasQuota && _quotaBytes > 0;
+                var ratio = hasTotal ? Mathf.Clamp01((float)((double)used / _quotaBytes)) : 0f;
+
+                string text;
+                if (hasTotal)
+                {
+                    text = "云空间 " + FormatSize(used) + " / " + FormatSize(_quotaBytes);
+                }
+                else if (used > 0)
+                {
+                    text = "云空间 已用 " + FormatSize(used);
+                }
+                else
+                {
+                    text = "云空间 —";
+                }
+
+                GUI.Label(R(areaX, HeaderH + 6, areaW, 14), text, _styleSmallRight);
+
+                var bar = R(areaX, HeaderH + 24, areaW, 5);
+                DrawRounded(bar, ProgressTrack, S(2.5f), null, 0);
+
+                if (ratio > 0f)
+                {
+                    // 用量越高越扎眼：<75% 青、<90% 琥珀、其余红
+                    var color = ratio >= 0.9f ? AccentRed : ratio >= 0.75f ? AccentAmber : ProgressUp;
+                    var width = Mathf.Clamp(bar.width * ratio, S(2f), bar.width);
+                    DrawRounded(new Rect(bar.x, bar.y, width, bar.height), color, S(2.5f), null, 0);
                 }
             }
 
@@ -1097,14 +1356,20 @@ namespace DSPRemoteSaves
                 }
                 _contentHeight = contentHeight;
 
-                if (view.Contains(Event.current.mousePosition) && Event.current.type == EventType.ScrollWheel)
+                // 滚动与 hover 判断统一用全局坐标：group 内部的绘制坐标是「逻辑值 × _scale」，
+                // 这里若混用像素值，_scale≠1 时鼠标和行就会错位
+                var guiMouse = Event.current.mousePosition;
+                if (view.Contains(guiMouse) && Event.current.type == EventType.ScrollWheel)
                 {
                     _scroll += Event.current.delta.y * S(48);
                     Event.current.Use();
                 }
                 _scroll = Mathf.Clamp(_scroll, 0f, Mathf.Max(0f, contentHeight - view.height));
 
-                _groupMouse = LocalMouse(view);
+                // 组内坐标换算成逻辑像素（不乘 _scale），与 L() 生成的矩形处于同一空间
+                _groupMouse = new Vector2(
+                    (guiMouse.x - _px) / _scale,
+                    (guiMouse.y - _py - S(ListY)) / _scale);
                 _inGroup = true;
                 GUI.BeginGroup(view);
                 if (_view.Count == 0)
@@ -1113,22 +1378,20 @@ namespace DSPRemoteSaves
                 }
                 else
                 {
-                    var y = -_scroll;
+                    var y = -_scroll / _scale;
                     for (int i = 0; i < _view.Count; i++)
                     {
                         var row = _view[i];
-                        var h = S(RowH);
                         var busy = row.IsBusy;
                         var failed = row.Status == RowStatus.Failed;
-                        if (y + h >= 0 && y <= view.height)
+                        if (y + RowH >= 0 && y <= ListH)
                         {
-                            var hover = !_blockInput &&
-                                        new Rect(0, y, view.width, h).Contains(LocalMouse(view));
+                            var hover = !_blockInput && new Rect(0, y, PanelW, RowH).Contains(_groupMouse);
                             DrawRow(row, i, y, hover);
                         }
-                        y += h;
-                        if (busy) y += S(ProgressH);
-                        if (failed) y += S(ErrorH);
+                        y += RowH;
+                        if (busy) y += ProgressH;
+                        if (failed) y += ErrorH;
                     }
                 }
                 GUI.EndGroup();
@@ -1140,9 +1403,8 @@ namespace DSPRemoteSaves
             private bool MouseOverPanel()
             {
                 if (_scale <= 0f) return false;
-                var mouse = Input.mousePosition;
-                var point = new Vector2(mouse.x, Screen.height - mouse.y);
-                return new Rect(_px, _py, PanelW * _scale, PanelH * _scale).Contains(point);
+                // 面板打开时 Input.mousePosition 被屏蔽，改用 OnGUI 里缓存的位置
+                return new Rect(_px, _py, PanelW * _scale, PanelH * _scale).Contains(_lastMouseGui);
             }
 
             private Vector2 Pointer
@@ -1320,19 +1582,37 @@ namespace DSPRemoteSaves
             {
                 var upload = row.Kind == TransferKind.Upload;
                 var queued = row.Status == RowStatus.Queued;
-                var accent = upload ? AccentCyan : AccentAmber;
-                DrawRect(L(0, y, PanelW, ProgressH), upload ? C(13, 41, 54, 0.85f) : C(43, 34, 23, 0.85f));
-                DrawRect(L(16, y, PanelW - 32, 1), Separator);
+                // 分片传完、服务端合并的这段单独算“合成中”：占比不可预知，不报百分比
+                var merging = row.IsMerging && !queued;
+                var accent = merging ? MergeAccent : upload ? AccentCyan : AccentAmber;
+
+                DrawRect(L(0, y, PanelW, ProgressH),
+                    merging ? MergeRowBg
+                    : upload ? C(13, 41, 54, 0.85f) : C(43, 34, 23, 0.85f));
+                DrawRect(L(16, y, PanelW - 32, 1), merging ? C(96, 78, 168, 0.55f) : Separator);
 
                 var prev = GUI.color;
                 GUI.color = accent;
-                GUI.Label(L(18, y, 100, ProgressH), queued ? (upload ? "↑ 排队中" : "← 排队中")
+                GUI.Label(L(18, y, 100, ProgressH),
+                    merging ? "⇡ 合成中"
+                    : queued ? (upload ? "↑ 排队中" : "← 排队中")
                     : (upload ? "↑ 上传中" : "← 下载中"), _styleProgress);
                 GUI.color = prev;
 
                 if (queued)
                 {
                     GUI.Label(L(120, y, 360, ProgressH), "等待其他传输完成…", _styleProgress);
+                }
+                else if (merging)
+                {
+                    var bar = L(120, y + ProgressH * 0.5f - 2, 548, 4);
+                    DrawMergeBar(bar);
+
+                    // 文案固定「正在合成文件」，省略号随时间跳动；后面不出现 ETA，避免“即将完成”误导
+                    GUI.color = MergeText;
+                    GUI.Label(L(684, y, 168, ProgressH), "正在合成文件" + ProgressDots(), _styleProgress);
+                    GUI.Label(L(856, y, 200, ProgressH), FormatSize(row.Total), _styleProgress);
+                    GUI.color = prev;
                 }
                 else
                 {
@@ -1350,8 +1630,63 @@ namespace DSPRemoteSaves
                     GUI.Label(L(684, y, 370, ProgressH), text, _styleProgress);
                 }
 
+                // 合成阶段由服务端处理，本地取消没有意义
                 var cancel = L(1070, y + 4, 58, ProgressH - 8);
-                if (DrawSecondaryButton(cancel, "取消")) CancelRow(row);
+                if (DrawSecondaryButton(cancel, "取消", !merging)) CancelRow(row);
+            }
+
+            /// <summary>合成阶段进度条：满格紫色 + 呼吸外发光 + 一道高光循环扫过。</summary>
+            private void DrawMergeBar(Rect bar)
+            {
+                var breathe = 0.10f + 0.07f * (0.5f + 0.5f * Mathf.Sin(Time.unscaledTime * 2.6f));
+                DrawRounded(new Rect(bar.x - S(1), bar.y - S(2), bar.width + S(2), bar.height + S(4)),
+                    C(169, 139, 255, breathe), S(3), null, 0);
+
+                DrawRounded(bar, MergeAccent, S(2), null, 0);
+
+                var shine = EnsureShineTexture();
+                if (shine == null) return;
+
+                var width = Mathf.Max(S(56), bar.width * 0.26f);
+                const float cycle = 1.35f;
+                var phase = (Time.unscaledTime % cycle) / cycle;
+                var x = bar.x - width + (bar.width + width) * phase;
+
+                var prev = GUI.color;
+                GUI.color = Color.white;
+                GUI.BeginClip(bar);
+                GUI.DrawTexture(new Rect(x - bar.x, -S(2), width, bar.height + S(4)), shine);
+                GUI.EndClip();
+                GUI.color = prev;
+            }
+
+            /// <summary>横向渐变（两端透明、中间亮）用于流光；只建一次。</summary>
+            private Texture2D EnsureShineTexture()
+            {
+                if (_shine != null) return _shine;
+                try
+                {
+                    const int width = 96;
+                    var tex = new Texture2D(width, 1, TextureFormat.RGBA32, false);
+                    for (int i = 0; i < width; i++)
+                    {
+                        var t = i / (float)(width - 1);
+                        var alpha = Mathf.Pow(Mathf.Sin(t * Mathf.PI), 1.7f) * 0.9f;
+                        tex.SetPixel(i, 0, new Color(1f, 1f, 1f, alpha));
+                    }
+                    tex.Apply();
+                    tex.hideFlags = HideFlags.HideAndDontSave;
+                    _shine = tex;
+                }
+                catch { }
+                return _shine;
+            }
+
+            /// <summary>合成阶段的省略号（0~3 个点循环）。</summary>
+            private static string ProgressDots()
+            {
+                var n = (int)(Time.unscaledTime * 2.5f) % 4;
+                return n == 0 ? "   " : new string('.', n) + (n == 3 ? "" : "  ");
             }
 
             private void DrawErrorLine(SaveRow row, float y)
@@ -1394,7 +1729,7 @@ namespace DSPRemoteSaves
                 GUI.Label(R(920, y, 100, FooterH), $"正在执行 {busy} 项", _styleSmallRight);
 
                 var cancel = R(1032, y + 9, 112, FooterH - 18);
-                if (DrawSecondaryButton(cancel, "全部取消") && busy > 0) CancelAll();
+                if (DrawSecondaryButton(cancel, "全部取消", busy > 0)) CancelAll();
             }
 
             private void DrawDropdown()
@@ -1514,16 +1849,25 @@ namespace DSPRemoteSaves
 
             private bool DrawSecondaryButton(Rect rect, string text)
             {
-                var hover = !_blockInput && rect.Contains(Pointer);
-                DrawRounded(rect, hover ? C(39, 76, 96, 0.85f) : C(255, 255, 255, 0.04f), S(4),
-                    hover ? C(96, 148, 172, 0.9f) : C(72, 103, 120, 0.6f), S(1));
+                return DrawSecondaryButton(rect, text, true);
+            }
+
+            /// <summary>enabled=false 时画成灰态且不响应点击（用于"全部取消"在无任务时）。</summary>
+            private bool DrawSecondaryButton(Rect rect, string text, bool enabled)
+            {
+                var hover = enabled && !_blockInput && rect.Contains(Pointer);
+                DrawRounded(rect,
+                    !enabled ? C(255, 255, 255, 0.02f) : hover ? C(39, 76, 96, 0.85f) : C(255, 255, 255, 0.04f),
+                    S(4),
+                    !enabled ? C(72, 103, 120, 0.35f) : hover ? C(96, 148, 172, 0.9f) : C(72, 103, 120, 0.6f),
+                    S(1));
 
                 var prev = GUI.color;
-                GUI.color = hover ? TextPrimary : TextSecondary;
+                GUI.color = !enabled ? TextFaint : hover ? TextPrimary : TextSecondary;
                 GUI.Label(rect, text, _styleButton);
                 GUI.color = prev;
 
-                return Click(rect);
+                return enabled && Click(rect);
             }
 
             private void DrawDashedPlaceholder(Rect rect, string text)
@@ -1835,20 +2179,10 @@ namespace DSPRemoteSaves
 
             private static string MakeDisplayName(string fileName)
             {
-                var name = Path.GetFileNameWithoutExtension(fileName ?? string.Empty);
-                if (name.StartsWith("_autosave_", StringComparison.OrdinalIgnoreCase))
-                {
-                    if (int.TryParse(name.Substring("_autosave_".Length), out var index))
-                    {
-                        return "自动存档 " + (index + 1);
-                    }
-                    return "自动存档";
-                }
-                if (string.Equals(name, "_lastexit_", StringComparison.OrdinalIgnoreCase)) return "上次退出";
-
-                var split = name.IndexOf(" - ", StringComparison.Ordinal);
-                if (split > 0) return name.Substring(0, split) + " · " + name.Substring(split + 3);
-                return name;
+                // 一律按原名展示并保留扩展名：
+                // 1) _autosave_N / _lastexit_ 这类系统名不再翻译成中文，避免和云端正名对不上；
+                // 2) 同名不同扩展名（.dsv / .moddsv / .server）靠后缀区分，去掉后缀就分不出来了。
+                return Path.GetFileName(fileName ?? string.Empty);
             }
 
             private static string FormatSize(long bytes)
@@ -1867,21 +2201,6 @@ namespace DSPRemoteSaves
                     return (bytes / 1024.0).ToString("0", CultureInfo.InvariantCulture) + " KB";
                 }
                 return bytes.ToString(CultureInfo.InvariantCulture) + " B";
-            }
-
-            private static string FormatQuota(long used, long total)
-            {
-                if (total >= 1024L * 1024 * 1024)
-                {
-                    return (used / (1024.0 * 1024 * 1024)).ToString("0.0", CultureInfo.InvariantCulture) +
-                           " / " + FormatSize(total);
-                }
-                if (total >= 1024L * 1024)
-                {
-                    return (used / (1024.0 * 1024)).ToString("0.0", CultureInfo.InvariantCulture) +
-                           " / " + FormatSize(total);
-                }
-                return FormatSize(used) + " / " + FormatSize(total);
             }
 
             private static string FormatTime(DateTime time)
@@ -1945,6 +2264,7 @@ namespace DSPRemoteSaves
                 private long _speed;
                 private long _speedSampleBytes;
                 private DateTime _speedSampleUtc;
+                private int _merging;
                 public string Error;
 
                 // 刚上传成功后的短暂标记：服务端 mtime 是“提交时间”，可能比本地
@@ -2006,6 +2326,9 @@ namespace DSPRemoteSaves
                 public long Transferred => Interlocked.Read(ref _transferred);
                 public long Total => Interlocked.Read(ref _total);
                 public long Speed => Interlocked.Read(ref _speed);
+
+                /// <summary>分片已传完、等待服务端合并的标记</summary>
+                public bool IsMerging => Volatile.Read(ref _merging) == 1;
 
                 public float Progress
                 {
@@ -2077,6 +2400,7 @@ namespace DSPRemoteSaves
                 public void Begin(TransferKind kind)
                 {
                     Error = null;
+                    Volatile.Write(ref _merging, 0);
                     Interlocked.Exchange(ref _transferred, 0);
                     Interlocked.Exchange(ref _total, kind == TransferKind.Upload ? LocalSize : RemoteSize);
                     Interlocked.Exchange(ref _speed, 0);
@@ -2093,6 +2417,12 @@ namespace DSPRemoteSaves
                     Volatile.Write(ref _status, (int)RowStatus.Running);
                     _speedSampleBytes = Transferred;
                     _speedSampleUtc = DateTime.UtcNow;
+                }
+
+                /// <summary>分片传完、进入服务端合并阶段（由 UploadSingleFile 回调）</summary>
+                public void BeginMerging()
+                {
+                    Volatile.Write(ref _merging, 1);
                 }
 
                 public void AddProgress(long delta)
@@ -2123,6 +2453,7 @@ namespace DSPRemoteSaves
 
                 public void Complete()
                 {
+                    Volatile.Write(ref _merging, 0);
                     Volatile.Write(ref _status, (int)RowStatus.Idle);
                     Volatile.Write(ref _kind, (int)TransferKind.None);
                     Error = null;
@@ -2131,6 +2462,7 @@ namespace DSPRemoteSaves
 
                 public void Fail(string message)
                 {
+                    Volatile.Write(ref _merging, 0);
                     Error = message;
                     Volatile.Write(ref _status, (int)RowStatus.Failed);
                     Volatile.Write(ref _kind, (int)TransferKind.None);
@@ -2139,6 +2471,7 @@ namespace DSPRemoteSaves
 
                 public void Canceled()
                 {
+                    Volatile.Write(ref _merging, 0);
                     Error = null;
                     Volatile.Write(ref _status, (int)RowStatus.Idle);
                     Volatile.Write(ref _kind, (int)TransferKind.None);
@@ -2147,6 +2480,7 @@ namespace DSPRemoteSaves
 
                 public void End()
                 {
+                    Volatile.Write(ref _merging, 0);
                     Volatile.Write(ref _kind, (int)TransferKind.None);
                     if (Volatile.Read(ref _status) == (int)RowStatus.Running)
                     {

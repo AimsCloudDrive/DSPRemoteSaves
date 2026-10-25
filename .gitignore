@@ -35,3 +35,6 @@ Uploader/publish/
 pending-upload-*.json
 uploader.log
 *.tar.gz
+
+# 本地测试环境记录（含本机绝对路径，禁止提交）
+docs/LOCAL_TEST_ENV.md

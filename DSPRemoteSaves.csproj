@@ -49,6 +49,11 @@
       <HintPath>$(BepInExCoreDir)\BepInEx.dll</HintPath>
       <Private>False</Private>
     </Reference>
+    <!-- 面板打开时屏蔽 UnityEngine.Input，避免 hover / 快捷键穿透到游戏 -->
+    <Reference Include="0Harmony">
+      <HintPath>$(BepInExCoreDir)\0Harmony.dll</HintPath>
+      <Private>False</Private>
+    </Reference>
     <Reference Include="System">
       <Private>True</Private>
     </Reference>
