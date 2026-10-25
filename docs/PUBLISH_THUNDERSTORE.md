@@ -51,7 +51,7 @@ python scripts/verify_release.py        # 上传前校验（必需文件/字段/
 {
   "name": "DSPRemoteSaves",
   "version_number": "2.2.0",
-  "website_url": "https://github.com/AimsCloudDrive/RemoteSaves",
+  "website_url": "https://github.com/AimsCloudDrive/DSPRemoteSaves",
   "description": "...",
   "dependencies": ["xiaoye97-BepInEx-5.4.17"]
 }
