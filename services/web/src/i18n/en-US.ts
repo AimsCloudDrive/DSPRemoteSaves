@@ -1,4 +1,12 @@
 export default {
+  boot: {
+    loadingTitle: 'Starting the system',
+    loadingHint: 'Loading required data before entering the system…',
+    errorTitle: 'Initialization failed',
+    errorHint: 'The following data failed to load. Check your connection or the service, then retry:',
+    publicKey: 'Encryption public key',
+    retry: 'Reload',
+  },
   common: {
     appName: 'DSP Cloud Saves',
     console: 'Admin Console',
@@ -52,8 +60,6 @@ export default {
     login: 'Sign in',
     loginTitle: 'Sign in to DSP Cloud Saves',
     loginSubtitle: 'Use your username and password',
-    adminLoginTitle: 'Administrator sign in',
-    adminLoginSubtitle: 'Internal network / VPN only',
     register: 'Create account',
     registerTitle: 'Create your account',
     registerSubtitle: 'You will be signed in automatically',

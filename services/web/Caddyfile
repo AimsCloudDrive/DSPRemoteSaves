@@ -1,0 +1,45 @@
+# DSP 云存档：前端静态站点 + API 反代
+# 对外端口 9999（同源访问）；后端纯 API 监听 9998。
+# 管理端权限完全由后端按用户角色判定（普通用户返回 403），
+# 网络层不再做 IP 限制：FRP 下 remote_ip 恒为回环地址，该限制无法生效且会误导排查。
+
+(security_headers) {
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		X-Frame-Options "DENY"
+		-Server
+	}
+}
+
+:9999 {
+	encode zstd gzip
+
+	# 契约接口：前端与游戏客户端都访问同源的 /dsp.saves/api
+	# /admin/* 与普通接口走同一反代；越权访问由后端返回统一 JSON 403。
+	@api path /dsp.saves/api /dsp.saves/api/*
+	handle @api {
+		reverse_proxy app:9998
+		import security_headers
+	}
+
+	# 运维探针仍由后端提供
+	@probe path /healthz /readyz /metrics
+	handle @probe {
+		reverse_proxy app:9998
+		import security_headers
+	}
+
+	# 前端 SPA：静态文件优先，未知路径回退 index.html（前端路由用）
+	handle {
+		root * /srv
+		try_files {path} /index.html
+		file_server
+		import security_headers
+	}
+
+	log {
+		format json
+	}
+}

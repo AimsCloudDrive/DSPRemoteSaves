@@ -1,6 +1,6 @@
 # DSPRemoteSaves —— 戴森球计划云存档
 
-戴森球计划（Dyson Sphere Program）的 BepInEx 云存档插件 + 全新 Rust 后端，采用国密算法（SM2/SM3/SM4）保护账号密码传输，支持多版本存档、网页管理端与用户门户。
+戴森球计划（Dyson Sphere Program）的 BepInEx 云存档插件 + 全新 Rust 后端，采用国密算法（SM2/SM3/SM4）保护账号密码传输，支持多版本存档、网页管理端与用户门户。后端为纯 API（9998），前端由 Caddy 独立托管（9999）。
 
 > **这不是开箱即用的插件** —— 它需要连接一台自建的 `acc-server` 才能工作。
 > **Not plug-and-play: this mod requires a self-hosted `acc-server` backend.**
@@ -31,11 +31,11 @@
 DSPRemoteSaves.cs        游戏插件主体（BepInEx 5，.NET）
 SmCrypto.cs              插件内自包含国密实现（SM2/SM3/SM4，零外部依赖）
 Uploader/                旧版独立后台上传器（2.2.0 起不再由插件自动调用）
-services/acc-rs/         全新后端（Rust/axum + MongoDB/Redis + 内嵌 Vue3 前端）
+services/acc-rs/         后端（Rust/axum + MongoDB/Redis，纯 API 9998）
   ├─ crates/sm-envelope  国密库与密钥环
-  ├─ crates/acc-server   服务端（API/任务/网页）
-  ├─ crates/acc-cli      运维 CLI（建管理员/对账/备份恢复/密钥轮换）
-  └─ web                 管理端与用户门户（Vue3 + Element Plus，中英双语）
+  ├─ crates/acc-server   纯 API 服务（任务/国密/存储）
+  └─ crates/acc-cli      运维 CLI（建管理员/对账/备份恢复/密钥轮换）
+services/web/            前端（Vue3 + Element Plus + Caddy:9999，与 acc-rs 同级独立目录）
 docs/DEPLOYMENT.md       自部署完整流程（公网+内网 FRP 架构）
 docs/rust-rewrite-*.md   设计方案与实施校正
 ```
@@ -49,10 +49,10 @@ docs/rust-rewrite-*.md   设计方案与实施校正
 ```bash
 # 插件
 dotnet build DSPRemoteSaves.csproj -p:BepInExCoreDir="<含 BepInEx.dll 的目录>" -p:ManagedDir="<含 UnityEngine dll 的目录>"
-# 后端（Rust）
+# 后端 API（Rust，镜像监听 9998）
 cd services/acc-rs && cargo build -p acc-server -p acc-cli
-# 后端前端
-cd services/acc-rs/web && npm install && npm run build
+# 前端（Vue3 产物由 services/web/Dockerfile 交给 Caddy 托管在 9999）
+cd services/web && npm install && npm run build
 ```
 
 ## 模组配置

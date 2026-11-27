@@ -80,6 +80,108 @@ a {
   flex: 1;
 }
 
+.dsp-boot {
+  min-height: 100%;
+  display: grid;
+  place-items: center;
+  padding: 32px 16px;
+  background:
+    radial-gradient(1200px 600px at 10% -10%, rgba(47, 111, 235, 0.18), transparent 60%),
+    radial-gradient(900px 500px at 110% 10%, rgba(16, 185, 129, 0.12), transparent 55%),
+    var(--dsp-bg);
+}
+
+.dsp-boot-card {
+  width: min(440px, 100%);
+  background: #fff;
+  border-radius: 18px;
+  border: 1px solid #e5e9f2;
+  box-shadow: 0 24px 60px rgba(15, 23, 42, 0.12);
+  padding: 32px;
+  text-align: center;
+}
+
+.dsp-boot-spinner {
+  color: var(--dsp-brand);
+  animation: dsp-boot-rotate 1s linear infinite;
+}
+
+.dsp-boot-error-icon {
+  color: #dc2626;
+}
+
+.dsp-boot-title {
+  font-size: 20px;
+  font-weight: 700;
+  margin: 12px 0 6px;
+}
+
+.dsp-boot-hint {
+  color: var(--dsp-muted);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.dsp-boot-tasks {
+  margin: 18px 0 0;
+  padding: 0;
+  list-style: none;
+  text-align: left;
+  display: grid;
+  gap: 8px;
+}
+
+.dsp-boot-tasks li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid #e5e9f2;
+  border-radius: 10px;
+  font-size: 13px;
+  color: var(--dsp-text);
+}
+
+.dsp-boot-tasks .el-icon {
+  color: var(--dsp-brand);
+  animation: dsp-boot-rotate 1s linear infinite;
+}
+
+.dsp-boot-failures {
+  margin: 18px 0 0;
+  padding: 0;
+  list-style: none;
+  text-align: left;
+  display: grid;
+  gap: 10px;
+}
+
+.dsp-boot-failures li {
+  padding: 12px 14px;
+  border: 1px solid #fecaca;
+  background: #fef2f2;
+  border-radius: 10px;
+}
+
+.dsp-boot-failure-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: #b91c1c;
+}
+
+.dsp-boot-failure-msg {
+  font-size: 12px;
+  color: var(--dsp-muted);
+  margin-top: 4px;
+  word-break: break-word;
+}
+
+@keyframes dsp-boot-rotate {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 .dsp-auth {
   min-height: 100%;
   display: grid;

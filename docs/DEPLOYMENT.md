@@ -1,7 +1,16 @@
-# DSP 云存档 —— 自部署完整流程
+# DSP 云存档 —— 自部署完整流程（前后端分离版）
 
-本文档描述从零开始在一套「公网服务器 + 内网服务器」环境上自部署 DSP 云存档的完整流程。
-所有凭据均以 `<占位符>` 表示，请替换为你自己的值。
+本文档描述在「公网服务器 + 内网服务器」环境上的部署流程。所有凭据均以 `<占位符>` 表示。
+
+**端口分工（本次改造后）**
+
+| 端口 | 服务 | 说明 |
+|---|---|---|
+| 9999 | Caddy（`dsp-saves-web`） | Vue 前端静态站点 + `/dsp.saves/api/*` 反代到后端 |
+| 9998 | Rust（`dsp-saves-app`） | 纯 API，容器内监听，宿主机只绑 `127.0.0.1` |
+
+前端始终请求同源相对路径 `/dsp.saves/api`，不再需要 CORS；游戏模组的服务器地址填
+`https://dsp.saves.nevermonarch.cn`（不带 API 路径）。
 
 ## 1. 架构总览
 
@@ -10,52 +19,57 @@
         │
         ▼
 公网服务器 <PUBLIC_IP>:9999        ← FRP 服务端 (frps) 监听
-        │  FRP 隧道
+        │  FRP 隧道（bindPort 60000）
         ▼
-内网服务器 9999                    ← 后端 dsp-saves-app（Docker 容器）
-        │  直连公网 IP
-        ├──▶ MongoDB      <PUBLIC_IP>:27017   （账号/存档/审计元数据）
-        ├──▶ Redis        <PUBLIC_IP>:6379    （缓存/限流/防重放）
-        ├──▶ MinIO        <PUBLIC_IP>:9000    （每日备份对象存储）
-        └──▶ 本地磁盘     <SAVES_DIR>         （存档文件本体）
+内网服务器 127.0.0.1:9999          ← Caddy 容器 dsp-saves-web
+        │  ├─ 前端静态文件 /（Vue SPA，未知路径回退 index.html）
+        │  └─ /dsp.saves/api/* 反代 → app:9998
+        ▼
+内网服务器 127.0.0.1:9998          ← Rust API 容器 dsp-saves-app
+        │
+        ├──▶ MongoDB      mongo:27017        （本地容器 dsp-mongo）
+        ├──▶ Redis        <PUBLIC_IP>:6379   （仍复用公网 1Panel Redis）
+        ├──▶ MinIO        minio:9000         （本地容器 dsp-minio，仅备份）
+        └──▶ 本地磁盘     /media/aims/data/DSPCoudSaves
 ```
 
-- 后端跑在内网，数据库与对象存储在公网，方向为「内网 → 公网」的出站连接。
-- 公网只暴露 9999（业务端口）；27017/6379/9000 需要对内网出口 IP 保持开放。
+> 旧架构是 Rust 通过 `rust-embed` 同时提供前端和 API（单容器 9999）。现已拆成两个镜像：
+> `dsp-saves-api:2.1.0`（Rust API）与 `dsp-saves-web:2.1.0`（Vue 构建产物 + Caddy）。
+> 前端目录 `services/web` 已迁到与 `services/acc-rs` 同级，后端镜像不再依赖前端产物即可编译。
+
+### 已确认的公网侧现状（2026-11-27 核查）
+
+| 项 | 实际值 |
+|---|---|
+| SSH | `47.109.110.125:65535`，`root`，`~/.ssh/id_rsa` |
+| Caddy 容器 | `1Panel-caddy-0Bjw`（`caddy:2.11.9`，host 网络，占用 80/443） |
+| 站点 | `dsp.saves.nevermonarch.cn` → `127.0.0.1:9999`（frps 监听） |
+| 证书 | Let's Encrypt，当前有效期至 2027-02-24，Caddy 自动续期 |
+| 配置文件 | 宿主机 `/opt/1panel/apps/caddy/caddy/data/conf/Caddyfile`（挂载到容器 `/etc/caddy/Caddyfile`） |
+| FRP | `1Panel-frps-bGew`，`bindPort=60000`，`9999/tcp` 已映射 |
+
+**结论：公网 Caddy 不需要为本次拆分改动。** 它只认 `127.0.0.1:9999`，该端口背后的服务由
+旧 Rust 单体变为新的 Caddy 容器即可；域名、HTTPS、证书、Header、日志保持原样。
+需要在公网 Caddy 侧调整的唯一可选项是管理端 IP 白名单（见 5.3）：边缘 Caddy 能看到真实客户端 IP，
+把限制加在这里才有效。
 
 ## 2. 前置要求
 
 | 项 | 公网服务器 | 内网服务器 |
 |---|---|---|
-| 系统 | 任意 Linux（示例用 Debian） | 任意 Linux（示例用 Ubuntu 24.04） |
-| 必须 | Docker、1Panel（可选）、MongoDB/Redis/MinIO 容器、frps | Docker、frpc |
-| 建议 | ≥2G 内存 | ≥4G 内存 |
+| 系统 | 任意 Linux（Debian 示例） | Ubuntu 24.04（192.168.0.101） |
+| 必须 | Docker、1Panel、frps | Docker、frpc、1panel-network |
+| 建议 | ≥2G 内存 | ≥4G 内存，构建镜像时限制并行任务 |
 
-> 数据库与 MinIO 若使用 1Panel 部署，容器应在同一个 Docker 网络内，密码在对应 `.env` 中查看。
+内网已有基础设施：
 
-## 3. 公网侧：基础设施
+- `dsp-mongo` / `dsp-minio`：compose 在 `/media/aims/installed/dsp-infra`，同 `1panel-network`，别名 `mongo` / `minio`。
+- `dsp-minio` 数据放 `/media/aims/data/minio`；MongoDB 数据放 `/media/aims/installed/mongo-data`（ext4，勿放 NTFS 盘）。
+- Redis 仍在公网 `47.109.110.125:6379`，带 `requirepass`。
 
-### 3.1 MongoDB / Redis / MinIO
+## 3. 公网侧：FRP 服务端
 
-用 1Panel 或 docker compose 各起一个实例，并确认：
-
-- MongoDB root 账号密码（示例用户 `mongo`），认证库 `admin`
-- Redis 设置 `requirepass`
-- MinIO 有 root 账号；为应用创建**专用备份桶与最小权限账号**（不要把 root 给应用）：
-
-```bash
-# 在 MinIO 容器内执行（mc 已内置）
-mc alias set local http://127.0.0.1:9000 <MINIO_ROOT_USER> <MINIO_ROOT_PASSWORD>
-mc mb --ignore-existing local/<BACKUP_BUCKET>
-# 策略：仅允许该桶 Get/Put/Delete/List
-mc admin policy create local dsp-backup-rw /tmp/policy.json
-mc admin user add local <MINIO_APP_USER> <MINIO_APP_PASSWORD>
-mc admin policy attach local dsp-backup-rw --user <MINIO_APP_USER>
-```
-
-### 3.2 frps（FRP 服务端）
-
-`frps.toml`（Docker 挂载到容器 `/etc/frp/frps.toml`）：
+`/opt/frp/frps.toml`（公网 Docker 容器 `1Panel-frps-bGew`，**基础设施，勿停**）：
 
 ```toml
 bindAddr = "0.0.0.0"
@@ -70,132 +84,173 @@ webServer.user = "<DASHBOARD_USER>"
 webServer.password = "<DASHBOARD_PASSWORD>"
 ```
 
-容器端口映射：`60000/tcp`（frp 通道）、`60001/tcp`（dashboard，可选）、`9999/tcp`（业务入口）。
-用 1Panel 或 systemd 保证开机自启与崩溃自拉。
+容器端口映射保留：`60000/tcp`（frp 通道）、`60001/tcp`（dashboard，可选）、`9999/tcp`（业务入口）。
+本次改造**不改变** FRP 的公网端口，只改变内网 9999 后面的服务：由 Rust 变成 Caddy。
 
-## 4. 内网侧：后端部署
+## 4. 内网侧：构建镜像
 
 ### 4.1 目录规划
 
 ```
-/opt/dsp-saves/app      # 配置与 compose（config.server.toml / .env.server / docker-compose.server.yml）
-/opt/dsp-saves/data     # SM2 密钥环、JWT/服务密钥、备份工作区（挂载到容器 /app/data）
-<SAVES_DIR>             # 存档文件本体（挂载到容器 /app/saves）
-/opt/frp/frpc_dsp.toml  # frpc 映射配置
+/opt/dsp-saves/acc-rs     # 后端源码（Dockerfile / crates / compose 模板）
+/opt/dsp-saves/web        # 前端源码（Dockerfile / Caddyfile / package.json / src）
+/opt/dsp-saves/app        # 生效配置：docker-compose.server.lan.yml / config.server.lan.toml / .env.server.lan
+/opt/dsp-saves/data       # SM2 密钥环、JWT/服务密钥（挂载到容器 /app/data）
+/media/aims/data/DSPCoudSaves   # 存档本体（挂载到容器 /app/saves）
+/media/aims/data/dsp-backup     # 每日备份临时目录（挂载到容器 /app/backup）
+/opt/frp/frpc_dsp.toml    # frpc 映射配置
 ```
 
-### 4.2 获取镜像（二选一）
+compose 里的构建上下文是相对路径：`app → ../acc-rs`，`web → ../web`，
+在仓库和上述服务器目录布局下都成立。
 
-**方式 A：从已构建的机器传输**（推荐，内网机器免编译）
+### 4.2 上传源码并构建（内网机器直接构建，推荐）
+
+本地从 `services` 目录打包（排除不需要的大目录）：
 
 ```bash
-# 在构建机（已 docker build）上打包
-docker save dsp-saves:2.0.2 | gzip > dsp-saves.tar.gz
-# 传输到内网机器后
-docker load -i dsp-saves.tar.gz
+cd services
+tar -czf /tmp/dsp-src-2.1.0.tgz \
+  --exclude=acc-rs/target --exclude=acc-rs/.dev \
+  --exclude=web/node_modules --exclude=web/dist \
+  --exclude='acc-rs/config.server*.toml' --exclude='acc-rs/.env*' \
+  acc-rs web
+scp -P 9922 /tmp/dsp-src-2.1.0.tgz aims@47.109.110.125:/tmp/
 ```
 
-**方式 B：内网直接构建**（需要 Node 22 与 Rust 工具链）
+> SSH 走 `47.109.110.125:9922` → 内网机器 22，账号 `aims`，sudo 密码按现有约定。
+
+内网机器上：
 
 ```bash
-cd services/acc-rs
-docker build -t dsp-saves:2.0.2 .          # 可加 --build-arg CARGO_BUILD_JOBS=1 防小内存 OOM
+sudo mkdir -p /opt/dsp-saves/src.new
+sudo tar -xzf /tmp/dsp-src-2.1.0.tgz -C /opt/dsp-saves/src.new
+sudo cp -a /opt/dsp-saves/src.new/acc-rs /opt/dsp-saves/acc-rs
+sudo cp -a /opt/dsp-saves/src.new/web /opt/dsp-saves/web
+
+# 后端 API 镜像（构建上下文 acc-rs；--network=host 必需）
+sudo docker build --network=host --build-arg CARGO_BUILD_JOBS=2 \
+  -t dsp-saves-api:2.1.0 -f Dockerfile /opt/dsp-saves/acc-rs
+
+# 前端 + Caddy 镜像（构建上下文 web，内置 web/Caddyfile）
+sudo docker build --network=host \
+  -t dsp-saves-web:2.1.0 -f Dockerfile /opt/dsp-saves/web
 ```
 
-### 4.3 配置文件
+`--network=host` 必需（容器内 DNS 解析失败会卡在 apt/npm）；后端镜像基础层只能从
+`docker.1panel.live` 拉取（daocloud 大层 403、1ms.run 卡死）。若本地缺基础镜像：
 
-**`config.server.toml`**（要点，完整模板见仓库 `config.example.toml`）：
+```bash
+sudo docker pull docker.1panel.live/library/rust:1-bookworm
+sudo docker tag docker.1panel.live/library/rust:1-bookworm rust:1-bookworm
+sudo docker pull docker.1panel.live/library/debian:bookworm-slim
+sudo docker tag docker.1panel.live/library/debian:bookworm-slim debian:bookworm-slim
+sudo docker pull docker.1panel.live/library/caddy:2-alpine
+sudo docker tag docker.1panel.live/library/caddy:2-alpine caddy:2-alpine
+```
+
+## 5. 内网侧：配置与启动
+
+### 5.1 `config.server.lan.toml`（要点）
 
 ```toml
 [server]
-bind = "0.0.0.0:9999"
+bind = "0.0.0.0:9998"                       # 纯 API
 base_path = "/dsp.saves/api"
-public_url = "http://<PUBLIC_IP>:9999"        # 对外地址，决定 Cookie/来源校验
+public_url = "${SAVE_PUBLIC_URL:-http://127.0.0.1:9999}"  # 必须与浏览器地址同源
+trusted_proxy_cidrs = ["127.0.0.1/32", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"]
 
 [database]
-uri = "mongodb://<DB_USER>:<DB_PASSWORD>@<PUBLIC_IP>:27017/?authSource=admin&directConnection=true"
+uri = "mongodb://mongo:<密码>@mongo:27017/?authSource=admin&directConnection=true"
 db = "DSPCloudSaves"
 
 [redis]
-enabled = true
-url = "redis://:<REDIS_PASSWORD>@<PUBLIC_IP>:6379/0"
+url = "redis://:<密码>@<PUBLIC_IP>:6379/0"
 
-[auth]
-cookie_secure = false                          # 未上 HTTPS 前保持 false
-jwt_secret_file = "/app/data/jwt.secret"
-server_secret_file = "/app/data/server.secret"
-
-[crypto]
-key_dir = "/app/data/keys"
-passphrase_env = "SM2_KEY_PASSPHRASE"          # 私钥口令在 .env.server，丢失后旧私钥不可解
-
-[storage]
-saves_dir = "/app/saves"
-
-[mail]                                         # 验证码邮件（QQ 个人邮箱示例）
-enabled = true
-smtp_host = "smtp.qq.com"
-smtp_port = 465
-smtp_tls = "implicit"
-from_address = "<QQ_MAILBOX>"
-username = "<QQ_MAILBOX>"
-password = "<QQ_SMTP_AUTH_CODE>"               # 授权码，不是 QQ 密码
-
-[backup]
-enabled = true                                 # 每日 03:00 备份到 MinIO
-bucket = "<BACKUP_BUCKET>"
 [backup.minio]
-endpoint = "http://<PUBLIC_IP>:9000"
-access_key = "<MINIO_APP_USER>"
-secret_key = "<MINIO_APP_PASSWORD>"
+endpoint = "http://minio:9000"
 ```
 
-**`.env.server`**（容器环境变量，含密钥，**严禁提交 git**）：
+`public_url` 是登录 Origin 校验基准：公网 Caddy 已启用 HTTPS 域名，
+因此 `.env.server.lan` 应设为 `SAVE_PUBLIC_URL=https://dsp.saves.nevermonarch.cn`、
+`COOKIE_SECURE=true`。浏览器访问地址必须与这两个值完全一致；若临时用内网
+`http://192.168.0.101:9999` 直接测试，需临时改回 `http://` 并设 `COOKIE_SECURE=false`。
+游戏模组配置里的服务器地址同样改为 `https://dsp.saves.nevermonarch.cn`（不带 API 路径）。
+
+### 5.2 `.env.server.lan`
 
 ```ini
-SM2_KEY_PASSPHRASE=<随机长口令>
-COOKIE_SECURE=false
+SAVE_PUBLIC_URL=https://dsp.saves.nevermonarch.cn
+COOKIE_SECURE=true
+SM2_KEY_PASSPHRASE=<私钥口令，务必备份>
+SMTP_USER=<邮箱>
+SMTP_FROM=<邮箱>
+SMTP_PASSWORD=<SMTP 授权码>
+MINIO_ACCESS_KEY=dsp-saves
+MINIO_SECRET_KEY=<MinIO 服务账号密钥>
+BACKUP_BUCKET=dsp-saves-backup
 ```
 
-**`docker-compose.server.yml`**：
+### 5.3 `docker-compose.server.lan.yml`（关键片段）
 
 ```yaml
-name: dsp-saves
 services:
   app:
-    image: dsp-saves:2.0.2
-    container_name: dsp-saves-app
-    restart: unless-stopped          # 开机自启 + 崩溃自拉
-    env_file: .env.server
-    environment:
-      TZ: Asia/Shanghai
-    ports:
-      - "127.0.0.1:9999:9999"        # 只绑本机回环，由 frpc 转发
+    build: { context: ../acc-rs, dockerfile: Dockerfile }
+    image: dsp-saves-api:2.1.0
+    ports: ["127.0.0.1:9998:9998"]          # 只绑回环，防止绕过 Caddy
     volumes:
-      - <SAVES_DIR>:/app/saves
+      - /media/aims/data/DSPCoudSaves:/app/saves
       - /opt/dsp-saves/data:/app/data
-      - ./config.server.toml:/app/config.toml:ro
+      - /media/aims/data/dsp-backup:/app/backup
+      - ./config.server.lan.toml:/app/config.toml:ro
     healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9999/healthz"]
-      interval: 30s
-      timeout: 5s
-      retries: 3
-      start_period: 20s
-    logging:
-      driver: json-file
-      options: { max-size: "20m", max-file: "5" }
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9998/healthz"]
+
+  web:
+    build: { context: ../web, dockerfile: Dockerfile }
+    image: dsp-saves-web:2.1.0
+    depends_on:
+      app: { condition: service_healthy }
+    ports: ["9999:9999"]                    # frpc 与内网浏览器都访问这里
+    environment:
+      ADMIN_ALLOW_CIDRS: "127.0.0.1/32 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16"
 ```
 
-启动：
+Caddy 行为（`web/Caddyfile`，已烘焙进 web 镜像）：
+
+- `/dsp.saves/api/*` → `http://app:9998`（同源，无 CORS）。
+- `/healthz`、`/readyz`、`/metrics` → 后端，便于运维探针。
+- 其余路径 → `/srv` 静态文件，找不到则回退 `index.html`（Vue Router）。
+- `/dsp.saves/api/admin/*` 默认仅内网/回环来源；**注意 FRP 场景下 `remote_ip` 是本机，
+  该规则对公网请求形同虚设**。管理端仍有独立登录鉴权。
+- 若需要真正按来源 IP 限制管理端，请在**公网 Caddy**（能看到真实客户端 IP）加规则：
+  ```caddyfile
+  @admin_blocked {
+      path /dsp.saves/api/admin/*
+      not remote_ip <你的内网/VPN CIDR>
+  }
+  respond @admin_blocked "Forbidden" 403
+  ```
+  写在 `reverse_proxy` 之前，或包在独立 `handle` 块中；改完 `caddy reload`。
+
+### 5.4 启动与初始化
 
 ```bash
-mkdir -p <SAVES_DIR> /opt/dsp-saves/data
-docker compose -f docker-compose.server.yml up -d
-curl -s http://127.0.0.1:9999/healthz      # {"status":"ok",...}
-curl -s http://127.0.0.1:9999/readyz       # mongo/redis 均为 true
+sudo mkdir -p /opt/dsp-saves/{data,saves} /media/aims/data/dsp-backup
+sudo cp /opt/dsp-saves/acc-rs/docker-compose.server.lan.yml /opt/dsp-saves/app/
+sudo cp /opt/dsp-saves/acc-rs/config.server.lan.toml /opt/dsp-saves/app/
+sudo cp /opt/dsp-saves/acc-rs/.env.server.lan /opt/dsp-saves/app/
+cd /opt/dsp-saves/app
+
+sudo docker compose -f docker-compose.server.lan.yml up -d --build
+sudo docker compose -f docker-compose.server.lan.yml exec app \
+  acc-cli --config /app/config.toml admin create --username admin --password '<强密码>'
 ```
 
-### 4.4 frpc 映射与自启
+> `aims` 不在 docker 组，所有 compose/docker 命令必须 `sudo`。
+
+### 5.5 frpc 映射（保持不变，仅目标服务变了）
 
 `/opt/frp/frpc_dsp.toml`：
 
@@ -208,75 +263,62 @@ auth.token = "<FRP_TOKEN>"
 name = "dsp-saves-web"
 type = "tcp"
 localIP = "127.0.0.1"
-localPort = 9999
+localPort = 9999          # 现在指向 Caddy
 remotePort = 9999
 ```
 
-`/etc/systemd/system/frpc_dsp.service`：
-
-```ini
-[Unit]
-Description=frp client for DSP cloud saves forwarding
-After=network.target
-
-[Service]
-Type=simple
-User=frp
-Group=frp
-WorkingDirectory=/opt/frp
-ExecStart=/opt/frp/frpc -c /opt/frp/frpc_dsp.toml
-Restart=on-failure
-RestartSec=5
-LimitNOFILE=65536
-
-[Install]
-WantedBy=multi-user.target
-```
-
 ```bash
-systemctl daemon-reload && systemctl enable --now frpc_dsp.service
-journalctl -u frpc_dsp.service | tail      # 应出现 start proxy success
+sudo systemctl restart frpc_dsp.service
+journalctl -u frpc_dsp.service | tail    # 应出现 start proxy success
 ```
-
-## 5. 初始化
-
-```bash
-# 创建管理员（容器内）
-docker exec dsp-saves-app acc-cli --config /app/config.toml \
-  admin create --username admin --password '<强密码>' --email <admin@example.com>
-```
-
-- 网页端注册/找回密码依赖验证码邮件，`[mail].enabled = true` 后自动可用。
-- 首次启动会自动生成 SM2 密钥环（口令加密）与 JWT/服务密钥；**务必备份 `/app/data` 目录**，私钥口令丢失将无法解密后续密码信封。
 
 ## 6. 验证清单
 
-| 检查 | 命令/操作 | 期望 |
+| 检查 | 命令 / 操作 | 期望 |
 |---|---|---|
-| 健康探针 | `curl http://127.0.0.1:9999/healthz` | `{"status":"ok"}` |
-| 就绪探针 | `curl http://127.0.0.1:9999/readyz` | mongo/redis 均 true |
-| 公网穿透 | 浏览器访问 `http://<PUBLIC_IP>:9999/` | 登录页正常 |
-| 邮件 | 网页注册页发送验证码 | 收到验证码邮件 |
-| 上传下载 | 游戏内同步或协议冒烟脚本 | 版本落库、内容一致 |
-| 备份 | `docker exec dsp-saves-app acc-cli --config /app/config.toml backup run` | MinIO 出现对象 |
+| API 健康 | `curl http://127.0.0.1:9998/healthz` | `{"status":"ok",...}` |
+| API 就绪 | `curl http://127.0.0.1:9998/readyz` | mongo/redis 均 true |
+| 前端首页 | `curl -I http://127.0.0.1:9999/` | 200，Content-Type text/html |
+| SPA 回退 | `curl -I http://127.0.0.1:9999/users` | 200（回退 index.html） |
+| API 反代 | `curl -s http://127.0.0.1:9999/dsp.saves/api/crypto/public-key` | JSON，`code:0` |
+| 探针反代 | `curl -s http://127.0.0.1:9999/healthz` | JSON，`status:ok` |
+| 公网域名 | `curl -sI https://dsp.saves.nevermonarch.cn/` | 200，HTTP/2，证书有效 |
+| 域名 API | `curl -s https://dsp.saves.nevermonarch.cn/dsp.saves/api/crypto/public-key` | `code:0` |
+| 模组联通 | BepInEx 配置服务器地址 `https://dsp.saves.nevermonarch.cn` | 上传/下载成功 |
+| 邮件 | 注册页发送验证码 | 收到邮件 |
+| 备份 | `sudo docker compose -f docker-compose.server.lan.yml exec app acc-cli --config /app/config.toml backup run` | MinIO 出现对象 |
 
 ## 7. 日常运维
 
 ```bash
-docker logs dsp-saves-app --tail 100        # 应用日志
-docker compose -f docker-compose.server.yml restart   # 重启
-docker compose -f docker-compose.server.yml up -d     # 配置变更后应用
-docker exec dsp-saves-app acc-cli --config /app/config.toml backup run     # 立即备份
-docker exec dsp-saves-app acc-cli --config /app/config.toml backup restore --date YYYY-MM-DD   # 恢复（先停服）
-docker exec dsp-saves-app acc-cli --config /app/config.toml key rotate    # SM2 密钥轮换（旧密钥 24h 宽限）
+cd /opt/dsp-saves/app
+sudo docker compose -f docker-compose.server.lan.yml logs -f app
+sudo docker compose -f docker-compose.server.lan.yml restart
+sudo docker compose -f docker-compose.server.lan.yml ps
+
+# 只更新前端（前端源码在 services/web）
+sudo docker build --network=host -t dsp-saves-web:2.1.1 -f Dockerfile /opt/dsp-saves/web
+# 改 compose 的 web.image 后 up -d
+
+# 只更新后端（后端源码在 services/acc-rs）
+sudo docker build --network=host --build-arg CARGO_BUILD_JOBS=2 \
+  -t dsp-saves-api:2.1.1 -f Dockerfile /opt/dsp-saves/acc-rs
+# 改 compose 的 app.image 后 up -d
+
+sudo docker compose -f docker-compose.server.lan.yml exec app \
+  acc-cli --config /app/config.toml backup run
+sudo docker compose -f docker-compose.server.lan.yml exec app \
+  acc-cli --config /app/config.toml key rotate
 ```
 
-更新版本：构建新镜像 → `docker load` → 修改 compose 的 `image` tag → `up -d`。
+回滚：FRP 入口仍是 9999，切回旧 compose/镜像即可；建议保留旧 `dsp-saves:2.0.5` 镜像和旧 compose 备份。
+注意旧镜像是前后端一体（单容器 9999），回滚时 9998 不会有服务，frpc 配置无需改。
 
 ## 8. 安全清单
 
-- [ ] 所有含凭据文件（`config.server*.toml`、`.env.server*`）**不提交 git**（已在 .gitignore）
-- [ ] MongoDB/Redis/MinIO 端口仅对可信出口开放，或尽快迁移到内网/VPN
-- [ ] HTTPS 就绪后：`public_url` 换域名、`cookie_secure = true`、业务端口收敛到回环交给反代
-- [ ] 定期确认备份对象存在且可恢复（恢复演练）
-- [ ] 管理端仅内网/VPN 访问（默认受众隔离已强制：管理接口必须走管理端登录）
+- [ ] `config.server*.toml`、`.env.server*` 不提交 git；服务器文件权限 600。
+- [ ] app 的 9998 只绑 `127.0.0.1`；公网只暴露 Caddy 的 9999。
+- [ ] `public_url` = `https://dsp.saves.nevermonarch.cn`（与浏览器地址完全一致），`COOKIE_SECURE=true`。
+- [ ] SM2 私钥口令与 `/opt/dsp-saves/data` 一并离线备份。
+- [ ] 管理端公网可达性按上文 FRP caveat 评估；必要时使用独立隧道。
+- [ ] 定期验证 MinIO 备份可恢复。

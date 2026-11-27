@@ -1,4 +1,6 @@
 import { createRouter, createWebHistory } from 'vue-router'
+import { ElMessage } from 'element-plus'
+import i18n from './i18n'
 import { useAuthStore } from './stores/auth'
 
 const router = createRouter({
@@ -39,11 +41,9 @@ router.beforeEach((to) => {
   if (!auth.isLoggedIn) {
     return { name: 'login', query: { redirect: to.fullPath } }
   }
-  if (to.meta.admin && !auth.canAdmin) {
-    // 管理员但只有 user 受众：引导走管理端登录（内网/VPN）
-    return { name: 'login', query: { admin: '1', redirect: to.fullPath } }
-  }
-  if (!to.meta.admin && to.name === 'dashboard' && !auth.isAdmin) {
+  if (to.meta.admin && !auth.isAdmin) {
+    // 管理端页面只向管理员开放；普通用户提示无权限并回到自己的存档页。
+    ElMessage.error(i18n.global.t('errors.forbidden'))
     return { name: 'my-saves' }
   }
   return true

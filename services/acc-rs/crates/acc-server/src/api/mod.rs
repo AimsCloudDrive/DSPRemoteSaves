@@ -122,9 +122,10 @@ pub fn build_router(state: AppState) -> Router {
             context_middleware,
         ));
 
+    // 后端只提供 API：未知路径一律返回 JSON 404，前端静态资源由 Caddy 在 9999 端口托管。
     Router::new()
         .nest(&base_path, api)
         .merge(health::root_routes())
-        .fallback(crate::web::spa)
+        .fallback(api_not_found)
         .with_state(state)
 }

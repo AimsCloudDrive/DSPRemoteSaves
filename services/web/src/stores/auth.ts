@@ -19,11 +19,10 @@ export interface CurrentUser {
   lastLoginAt?: number | null
 }
 
-export type Audience = 'user' | 'admin'
-
 const TOKEN_KEY = 'dsp.token'
 const USER_KEY = 'dsp.user'
-const AUD_KEY = 'dsp.audience'
+// 旧版本按 token 受众（user/admin）分了两套会话；统一门户后清理历史残留。
+const LEGACY_AUD_KEY = 'dsp.audience'
 
 function loadUser(): CurrentUser | null {
   try {
@@ -37,38 +36,34 @@ function loadUser(): CurrentUser | null {
 export const useAuthStore = defineStore('auth', {
   state: () => ({
     token: localStorage.getItem(TOKEN_KEY) || '',
-    audience: (localStorage.getItem(AUD_KEY) as Audience) || 'user',
     user: loadUser(),
   }),
   getters: {
     isLoggedIn: (state) => Boolean(state.token),
+    /// 是否管理员：完全由后端返回的 role 决定，不再区分 token 受众。
     isAdmin: (state) => state.user?.role === 'admin',
-    /// 是否持有管理端受众的 token（控制台接口只认这个）
-    canAdmin: (state) => state.user?.role === 'admin' && state.audience === 'admin',
   },
   actions: {
     persist() {
+      localStorage.removeItem(LEGACY_AUD_KEY)
       if (this.token) {
         localStorage.setItem(TOKEN_KEY, this.token)
-        localStorage.setItem(AUD_KEY, this.audience)
         localStorage.setItem(USER_KEY, JSON.stringify(this.user))
       } else {
         localStorage.removeItem(TOKEN_KEY)
-        localStorage.removeItem(AUD_KEY)
         localStorage.removeItem(USER_KEY)
       }
     },
-    applySession(payload: { token: string; user: CurrentUser }, audience: Audience) {
+    applySession(payload: { token: string; user: CurrentUser }) {
       this.token = payload.token
       this.user = payload.user
-      this.audience = audience
       this.persist()
     },
-    async login(userName: string, password: string, admin = false) {
+    /// 统一登录入口：/admin/auth/login 不再从前端调用，是否管理员只看返回的 role。
+    async login(userName: string, password: string) {
       const sealed = await seal([password])
-      const url = admin ? '/admin/auth/login' : '/auth/login'
       const response = await api.post(
-        url,
+        '/auth/login',
         {
           userName,
           password: sealed.values[0],
@@ -84,7 +79,7 @@ export const useAuthStore = defineStore('auth', {
           message: response.data.message,
         }
       }
-      this.applySession(response.data.payload, admin ? 'admin' : 'user')
+      this.applySession(response.data.payload)
       return response.data.payload.user as CurrentUser
     },
     async register(input: {
@@ -113,18 +108,17 @@ export const useAuthStore = defineStore('auth', {
           message: response.data.message,
         }
       }
-      this.applySession(response.data.payload, 'user')
+      this.applySession(response.data.payload)
     },
     async refresh(): Promise<boolean> {
       try {
-        const url = this.audience === 'admin' ? '/admin/auth/refresh' : '/auth/refresh'
         const response = await axios.post(
-          `${apiBase()}${url}`,
+          `${apiBase()}/auth/refresh`,
           {},
           { withCredentials: true, timeout: 15_000 },
         )
         if (response.data?.code === 0) {
-          this.applySession(response.data.payload, this.audience)
+          this.applySession(response.data.payload)
           return true
         }
         return false
@@ -155,9 +149,8 @@ export const useAuthStore = defineStore('auth', {
       }
     },
     async logout() {
-      const url = this.audience === 'admin' ? '/admin/auth/logout' : '/auth/logout'
       try {
-        await api.post(url, {})
+        await api.post('/auth/logout', {})
       } catch {
         /* 即使失败也要清本地状态 */
       }
@@ -166,7 +159,6 @@ export const useAuthStore = defineStore('auth', {
     clear() {
       this.token = ''
       this.user = null
-      this.audience = 'user'
       this.persist()
     },
   },

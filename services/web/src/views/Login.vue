@@ -5,15 +5,10 @@
         <div class="dsp-logo-mark">D</div>
         <span>{{ t('common.appName') }}</span>
       </div>
-      <h1 class="dsp-auth-title">{{ admin ? t('auth.adminLoginTitle') : t('auth.loginTitle') }}</h1>
+      <h1 class="dsp-auth-title">{{ t('auth.loginTitle') }}</h1>
       <div class="dsp-auth-subtitle">
-        {{ admin ? t('auth.adminLoginSubtitle') : t('auth.loginSubtitle') }}
+        {{ t('auth.loginSubtitle') }}
       </div>
-
-      <el-radio-group v-model="admin" style="margin-bottom: 18px" @change="reset">
-        <el-radio-button :value="false">{{ t('common.portal') }}</el-radio-button>
-        <el-radio-button :value="true">{{ t('common.console') }}</el-radio-button>
-      </el-radio-group>
 
       <el-form label-position="top" @submit.prevent="submit">
         <el-form-item :label="t('auth.username')">
@@ -45,7 +40,7 @@
       </el-form>
 
       <div style="display: flex; justify-content: space-between; margin-top: 16px; font-size: 13px">
-        <router-link to="/register">{{ t('common.portal') }} · {{ t('auth.register') }}</router-link>
+        <router-link to="/register">{{ t('auth.register') }}</router-link>
         <router-link to="/reset">{{ t('auth.forgot') }}</router-link>
       </div>
     </div>
@@ -65,15 +60,10 @@ const router = useRouter()
 const route = useRoute()
 const auth = useAuthStore()
 
-const admin = ref(route.query.admin === '1')
 const userName = ref('')
 const password = ref('')
 const loading = ref(false)
 const errorText = ref('')
-
-function reset() {
-  errorText.value = ''
-}
 
 async function submit() {
   if (loading.value) return
@@ -84,7 +74,8 @@ async function submit() {
   }
   loading.value = true
   try {
-    const user = await auth.login(userName.value.trim(), password.value, admin.value)
+    // 单一门户登录：角色由后端返回，前端只按角色决定落地页。
+    const user = await auth.login(userName.value.trim(), password.value)
     ElMessage.success(t('auth.loginSuccess'))
     if (user.mustChangePassword) {
       router.push('/profile')
@@ -94,7 +85,7 @@ async function submit() {
     if (redirect) {
       router.push(redirect)
     } else {
-      router.push(admin.value ? '/' : '/my-saves')
+      router.push(user.role === 'admin' ? '/' : '/my-saves')
     }
   } catch (error) {
     const key = (error as { messageKey?: string }).messageKey

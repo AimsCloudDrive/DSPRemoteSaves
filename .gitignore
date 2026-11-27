@@ -8,8 +8,8 @@ services/acc
 # Rust 后端
 services/acc-rs/target
 services/acc-rs/.dev
-services/acc-rs/web/node_modules
-services/acc-rs/web/dist
+services/web/node_modules
+services/web/dist
 services/acc-rs/tests/interop/node_modules
 
 # 服务器部署配置（含凭据）
@@ -38,3 +38,6 @@ uploader.log
 
 # 本地测试环境记录（含本机绝对路径，禁止提交）
 docs/LOCAL_TEST_ENV.md
+
+# 域名证书与私钥（禁止提交）
+nevermonarch.cn_nginx/

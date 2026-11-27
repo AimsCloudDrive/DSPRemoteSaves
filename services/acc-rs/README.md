@@ -1,7 +1,11 @@
 # DSP 云存档服务（Rust / axum）
 
 `services/acc-rs` 是全新的云存档后端，**与旧的 `services/acc` 完全独立**：Rust + axum + MongoDB + Redis，
-内置国密密码传输、存档版本、配额、审计、备份，以及 Vue 3 管理端 / 用户门户。
+内置国密密码传输、存档版本、配额、审计与备份。前端已拆分：Vue 3 管理端 / 用户门户由 Caddy 托管，
+Rust 服务只提供 API。
+
+端口分工：**Caddy `:9999`（静态站点 + `/dsp.saves/api` 反代） → Rust `:9998`（纯 API）**。
+前端始终访问同源相对路径 `/dsp.saves/api`，无需 CORS 配置。
 
 ## 目录
 
@@ -9,46 +13,48 @@
 services/acc-rs/
 ├── crates/
 │   ├── sm-envelope/        # SM2/SM4 密码信封 + 密钥环（含 1000+ 互通向量测试）
-│   ├── acc-server/         # HTTP 服务 + 后台任务 + 内嵌前端
+│   ├── acc-server/         # HTTP API + 后台任务（不再内嵌前端）
 │   └── acc-cli/            # 运维 CLI（建管理员、对账、备份/恢复、密钥轮换）
-├── web/                    # Vue 3 + Element Plus + Pinia + vue-i18n
 ├── tests/
 │   ├── fixtures/           # JS/Rust/C# 三方国密向量
 │   └── interop/            # 向量生成、双向校验、端到端冒烟脚本
-├── deploy/Caddyfile        # 自动 HTTPS + 管理端来源限制
-├── Dockerfile
+├── Dockerfile              # Rust API 镜像（9998）
 ├── docker-compose.yml
 ├── config.example.toml
 └── .env.example
+
+services/web/               # 前端独立目录（与 acc-rs 同级）
+├── Caddyfile               # 9999 静态站点 + API 反代 + 管理端来源限制
+├── Dockerfile              # 前端构建 + Caddy:9999
+└── src/                    # Vue 3 + Element Plus + Pinia + vue-i18n
 ```
 
 ## 本地开发
 
-前置：Rust（stable）、Node 20+、MongoDB 7+；Redis 可选（不可用时自动降级为进程内实现）。
+前置：Rust（stable）、Node 24（`^24.0.0`，前端工程与 web 镜像已统一）、MongoDB 7+；Redis 可选（不可用时自动降级为进程内实现）。
 
 ```bash
 cd services/acc-rs
 
-# 1) 前端
-npm --prefix web install
-npm --prefix web run build
-
-# 2) 配置
-cp config.example.toml config.dev.toml   # 本地可关掉 redis / mail / backup，并把 cookie_secure=false
+# 1) 配置（config.dev.toml 已监听 127.0.0.1:9998，并放行 Vite 5173 来源）
 export ACC_CONFIG=config.dev.toml
 
-# 3) 建管理员（密码必须 10~64 位且含字母、数字、特殊字符）
+# 2) 建管理员（密码必须 10~64 位且含字母、数字、特殊字符）
 cargo run -p acc-cli -- --config config.dev.toml admin create \
   --username admin --password '<你的管理员密码>' --email admin@example.com
 
-# 4) 启动
+# 3) 启动后端（纯 API，9998）
 cargo run -p acc-server -- --config config.dev.toml
+
+# 4) 启动前端热更新（另开一个终端）
+npm --prefix ../web install
+npm --prefix ../web run dev
 ```
 
-打开 <http://127.0.0.1:9999>：门户用用户名密码登录；管理端在登录页切到「管理控制台」，
-或访问 `/login?admin=1`（生产环境该接口由 Caddy 限制为内网）。
-
-前端热更新：`npm --prefix web run dev`，Vite 已把 `/dsp.saves/api` 代理到 `127.0.0.1:9999`。
+打开 <http://localhost:5173>：Vite 把 `/dsp.saves/api` 代理到 `127.0.0.1:9998`。
+若要按生产形态验证，先 `npm --prefix ../web run build`，再 `docker compose up -d --build web`，
+浏览器访问 <http://127.0.0.1:9999>（Caddy 静态站点 + API 反代）。
+管理端在登录页切到「管理控制台」，或访问 `/login?admin=1`（生产环境该接口由 Caddy 限制来源）。
 
 ## 测试
 
@@ -64,11 +70,11 @@ node tests/interop/verify-rust.mjs
 node tests/interop/verify-csharp.mjs
 
 # 前端类型与双语 key 一致性
-npm --prefix web run type-check
-npm --prefix web run i18n:check
+npm --prefix ../web run type-check
+npm --prefix ../web run i18n:check
 ```
 
-## 生产部署
+## 生产部署（Caddy 9999 + API 9998）
 
 ```bash
 cp .env.example .env        # 填域名、Mongo 密码、SMTP、MinIO、SM2 口令
@@ -77,13 +83,20 @@ docker compose exec app acc-cli --config /app/config.toml admin create \
   --username admin --password '<强密码>' --email admin@example.com
 ```
 
-- 仅 Caddy 暴露 80/443；app/mongo/redis/minio 只在 compose 内网。
+内网服务器（192.168.0.101）使用 `docker-compose.server.lan.yml` + `config.server.lan.toml`
++ `.env.server.lan`，完整步骤见 `docs/DEPLOYMENT.md`。公网侧已有 Caddy 域名
+`https://dsp.saves.nevermonarch.cn` + HTTPS，反代到 FRP 的 `127.0.0.1:9999`，无需改动。
+
+- 只由 Caddy 对外暴露 9999；app 的 9998 只绑 `127.0.0.1`，避免绕过 Caddy。
 - `ADMIN_ALLOW_CIDRS` 控制 `/dsp.saves/api/admin/*` 的来源网段，默认内网 + 回环。
+- `public_url` 必须等于浏览器访问前端的同源地址（当前 `https://dsp.saves.nevermonarch.cn`），
+  否则登录的 Origin 校验会失败。
 - 数据卷：`./data`（JWT/服务密钥、SM2 keyring、备份临时文件）、`./saves`（存档与版本）、
   `mongo-data`、`redis-data`、`minio-data`。
 - 备份：每日 `03:00`（容器本地时区 Asia/Shanghai）把 `mongodump` 与 `saves` 归档上传到 MinIO，
   保留 30 天；`acc-cli backup restore --date YYYY-MM-DD` 可恢复。
-- 健康检查：`/healthz`、`/readyz`、`/metrics`（Prometheus 文本）。
+- 健康检查：`curl http://127.0.0.1:9998/healthz`、`/readyz`、`/metrics`（Prometheus 文本）；
+  前端入口：`curl http://127.0.0.1:9999/`。
 
 ## 接口一览
 
@@ -96,11 +109,13 @@ docker compose exec app acc-cli --config /app/config.toml admin create \
 | 认证 | `POST /auth/password`、`/auth/password/reset/request`、`/auth/password/reset` | 改密、找回 |
 | 认证 | `GET/PATCH /auth/me`、`POST /auth/email/change/request`、`/auth/email/change` | 资料、语言、换邮箱 |
 | 门户 | `GET/PUT/DELETE /user/saves/{name}`、`GET .../versions`、`POST .../versions/{id}/rollback`、`GET .../versions/{id}/download`、`GET /user/stats` | 自己的存档 |
-| 管理 | `POST /admin/auth/login`、`/admin/auth/refresh`、`/admin/auth/logout` | 管理端会话（`aud=admin`） |
+| 管理 | `POST /admin/auth/login`、`/admin/auth/refresh`、`/admin/auth/logout` | 旧版管理端会话，仅用于兼容旧客户端；前端统一登录后不再调用 |
 | 管理 | `GET/POST /admin/users`、`GET/PATCH/DELETE /admin/users/{id}`、`POST /admin/users/{id}/reset-password` | 用户 |
 | 管理 | `GET /admin/users/{id}/saves`、`.../versions`、`POST .../rollback`、`DELETE .../{name}`、`GET /admin/saves` | 存档 |
 | 管理 | `GET /admin/stats/overview`、`/admin/audit`、`/admin/audit/export.csv`、`GET/PUT /admin/settings`、`POST /admin/crypto/rotate` | 概览/审计/设置/密钥 |
 | 模组 | `POST /upload/init`、`/upload/chunk`、`/upload/complete`、`/download/file-list`、`/download/download` | 旧客户端契约 |
+
+**登录与角色权限**：前端只有一个登录门户，统一调用 `POST /auth/login`。后端返回的 `payload.user.role` 为 `admin` 或 `user`，前端据此决定落地页、菜单和可访问页面。所有 `/admin/*` 业务接口使用同一个 token，由服务端按数据库角色鉴权；普通用户访问返回 `403`，`code=1003`、`messageKey=forbidden`（提示"没有权限执行该操作"）。`/admin/auth/*` 仅为兼容旧客户端保留。
 
 模组契约（响应结构不可改）：
 

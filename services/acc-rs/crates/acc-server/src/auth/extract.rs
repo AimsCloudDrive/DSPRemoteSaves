@@ -67,8 +67,9 @@ impl FromRequestParts<AppState> for AdminUser {
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
         let raw = bearer(&parts.headers)?;
-        // 用户 token（aud=user）不能进入管理端
-        let claims = token::decode_access(&state.secrets.jwt, raw, &[AUD_ADMIN])?;
+        // 统一门户只有一种 token（aud=user）；兼容升级前尚未过期的 admin 受众 token。
+        // 权限判定完全落在数据库角色上，普通用户访问管理端一律 403。
+        let claims = token::decode_access(&state.secrets.jwt, raw, &[AUD_USER, AUD_ADMIN])?;
         let profile = authenticate_with_claims(state, claims).await?;
         if !profile.is_admin() {
             return Err(AppError::new(ErrorCode::Forbidden));

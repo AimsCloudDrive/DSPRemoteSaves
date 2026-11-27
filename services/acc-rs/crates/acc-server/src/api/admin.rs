@@ -1,6 +1,8 @@
-//! 管理端接口：管理员登录、用户 CRUD、全局存档、审计、设置、密钥轮换。
+//! 管理端接口：管理员会话兼容入口、用户 CRUD、全局存档、审计、设置、密钥轮换。
 //!
-//! 所有 `/admin/*` 路由都要求 `aud=admin` 的 access token（内网/VPN 由 Caddy 另加限制）。
+//! 统一门户后登录走 `/auth/login`，所有 `/admin/*` 业务接口由 `AdminUser` 提取器
+//! 按数据库角色判定：普通用户一律 403 Forbidden（code 1003）。
+//! `/admin/auth/*` 仅保留兼容旧客户端，前端不再使用。
 
 use crate::api::auth::{
     admin_clear_cookie, admin_cookie, admin_origin_allowed, issue_tokens, profile_json,

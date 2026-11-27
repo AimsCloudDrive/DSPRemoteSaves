@@ -24,7 +24,7 @@ internal static class Program
         if (args.Length >= 1 && args[0] == "e2e")
         {
             return CSharpInterop.E2E.Run(
-                args.Length > 1 ? args[1] : "http://127.0.0.1:9999/dsp.saves/api/",
+                args.Length > 1 ? args[1] : "http://127.0.0.1:9998/dsp.saves/api/",
                 args.Length > 2 ? args[2] : "admin",
                 args.Length > 3 ? args[3] : "").GetAwaiter().GetResult();
         }

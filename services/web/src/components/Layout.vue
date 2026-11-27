@@ -30,7 +30,7 @@
           <el-icon><Avatar /></el-icon><span>{{ t('common.profile') }}</span>
         </el-menu-item>
       </el-menu>
-      <div class="dsp-sidebar-footer">v2.0 · {{ t('auth.adminLoginSubtitle') }}</div>
+      <div class="dsp-sidebar-footer">v2.0 · {{ t('common.appName') }}</div>
     </el-aside>
 
     <el-container>

@@ -1,0 +1,84 @@
+# DSP 云存档 —— 本地基础设施（内网 192.168.0.101）
+#
+# 目录约定：
+#   编排/程序  /media/aims/installed/dsp-infra        （ext4 分区 sda2）
+#   MinIO 数据 /media/aims/data/minio                 （data 盘 sda1）
+#   备份临时   /media/aims/data/dsp-backup            （data 盘 sda1）
+#   Mongo 数据 /media/aims/installed/mongo-data       （ext4 分区 sda2）
+#     —— data 盘是 NTFS（ntfs-3g 挂载），WiredTiger 在其上存在 fsync/稀疏文件语义风险，
+#        故 Mongo 落同块机械硬盘的 ext4 分区；如需强制放到 data 盘，改 volumes 即可。
+#
+# 使用：
+#   cd /media/aims/installed/dsp-infra
+#   cp .env.example .env   # 填好密码
+#   docker compose up -d
+#
+# 说明：
+# - 复用已有的 1panel-network，容器别名 mongo / minio，dsp-saves-app 可直接按容器名访问
+# - 端口只绑 127.0.0.1，公网不暴露；管理走 SSH 隧道或 1Panel
+
+name: dsp-infra
+
+services:
+  mongo:
+    image: mongo:8.3.13
+    container_name: dsp-mongo
+    restart: unless-stopped
+    command: ["--auth", "--wiredTigerCacheSizeGB", "1.5"]
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_ROOT_USER}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD}
+      # 内核 6.19~7.0.13 与 MongoDB 内置 TCMalloc 的 rseq 不兼容（SERVER-121912），
+      # 不加这个变量 mongod 会直接拒绝启动；本机内核 7.0.0-28 属于受影响区间。
+      GLIBC_TUNABLES: glibc.pthread.rseq=1
+      TZ: Asia/Shanghai
+    volumes:
+      - /media/aims/installed/mongo-data:/data/db
+    ports:
+      - "127.0.0.1:27017:27017"
+    networks:
+      panel:
+        aliases:
+          - mongo
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+    mem_limit: 2g
+
+  minio:
+    image: minio/minio:latest
+    container_name: dsp-minio
+    restart: unless-stopped
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+      MINIO_BROWSER_REDIRECT_URL: ${MINIO_BROWSER_REDIRECT_URL:-}
+      TZ: Asia/Shanghai
+    volumes:
+      - /media/aims/data/minio:/data
+    ports:
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9001"
+    networks:
+      panel:
+        aliases:
+          - minio
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+
+networks:
+  panel:
+    external: true
+    name: 1panel-network

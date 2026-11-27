@@ -1,4 +1,12 @@
 export default {
+  boot: {
+    loadingTitle: '正在启动系统',
+    loadingHint: '正在加载进入系统所需的数据，请稍候…',
+    errorTitle: '系统初始化失败',
+    errorHint: '以下数据加载失败，请检查网络或服务状态后重试：',
+    publicKey: '加密公钥',
+    retry: '重新加载',
+  },
   common: {
     appName: 'DSP 云存档',
     console: '管理控制台',
@@ -52,8 +60,6 @@ export default {
     login: '登录',
     loginTitle: '登录 DSP 云存档',
     loginSubtitle: '使用用户名和密码登录',
-    adminLoginTitle: '管理端登录',
-    adminLoginSubtitle: '仅限内网 / VPN 访问',
     register: '注册账号',
     registerTitle: '创建账号',
     registerSubtitle: '注册后自动登录',

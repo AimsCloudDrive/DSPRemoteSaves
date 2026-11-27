@@ -6,8 +6,9 @@ export default defineConfig({
   server: {
     port: 5173,
     proxy: {
+      // 本地开发：前端 5173，Rust 后端纯 API 在 9998
       "/dsp.saves/api": {
-        target: "http://47.109.110.125:9999",
+        target: "http://127.0.0.1:9998",
         changeOrigin: true,
       },
     },

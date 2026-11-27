@@ -411,7 +411,8 @@ async fn login(
     repo::touch_login(&state.db, user.id).await?;
     state.invalidate_profile(user.id).await;
 
-    // 文档要求：门户登录一律签发 user 受众；管理端必须走 /admin/auth/login（内网/VPN）
+    // 统一门户：管理员与普通用户都从这里登录，token 受众统一为 user；
+    // 管理端接口的权限由 AdminUser 提取器按数据库角色判定，不再依赖第二套受众。
     let bundle = issue_tokens(&state, &user, AUD_USER, &ip.to_string(), user_agent(&headers).as_deref()).await?;
     let cookie = refresh_cookie(&state, AUD_USER, &bundle.refresh);
 

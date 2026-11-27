@@ -1,14 +1,4 @@
-# ---- 1) 构建前端 ----
-FROM node:22-alpine AS web
-WORKDIR /app/web
-COPY web/package.json web/package-lock.json* ./
-# 国内环境使用 npmmirror，避免构建卡在外网
-RUN npm config set registry https://registry.npmmirror.com \
-    && (npm ci --no-audit --no-fund || npm install --no-audit --no-fund)
-COPY web/ ./
-RUN npm run build
-
-# ---- 2) 构建后端（把前端产物嵌入二进制）----
+# ---- 1) 构建后端（纯 API，不再内嵌前端）----
 FROM rust:1-bookworm AS build
 WORKDIR /src
 # 小内存服务器用 --build-arg CARGO_BUILD_JOBS=1 限制并行编译，避免 OOM
@@ -20,10 +10,9 @@ RUN mkdir -p /usr/local/cargo \
     > /usr/local/cargo/config.toml
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
-COPY --from=web /app/web/dist ./web/dist
 RUN cargo build --release -p acc-server -p acc-cli
 
-# ---- 3) 运行镜像 ----
+# ---- 2) 运行镜像 ----
 FROM debian:bookworm-slim
 
 # tar/zstd 用于存档归档；mongodb-database-tools 提供 mongodump/mongorestore
@@ -45,5 +34,6 @@ COPY --from=build /src/target/release/acc-cli /usr/local/bin/acc-cli
 COPY config.example.toml /app/config.toml
 
 ENV TZ=Asia/Shanghai
-EXPOSE 9999
+# 后端仅提供 API；前端由 dsp-saves-web（Caddy:9999）托管
+EXPOSE 9998
 ENTRYPOINT ["acc-server", "--config", "/app/config.toml"]

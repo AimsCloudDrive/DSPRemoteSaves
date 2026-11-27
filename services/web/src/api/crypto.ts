@@ -17,45 +17,23 @@ export interface Sealed {
   values: string[]
 }
 
-const CACHE_KEY = 'dsp.sm.pubkey'
-const TTL = 24 * 3600 * 1000
-
-let memory: (PublicKeyInfo & { fetchedAt: number }) | null = null
-
-function readCache(): (PublicKeyInfo & { fetchedAt: number }) | null {
-  if (memory && Date.now() - memory.fetchedAt < TTL) return memory
-  try {
-    const raw = sessionStorage.getItem(CACHE_KEY)
-    if (!raw) return null
-    const parsed = JSON.parse(raw) as PublicKeyInfo & { fetchedAt: number }
-    if (!parsed.publicKey || !parsed.keyId) return null
-    if (Date.now() - parsed.fetchedAt > TTL) return null
-    memory = parsed
-    return parsed
-  } catch {
-    return null
-  }
-}
+// 公钥只保存在内存中：页面每次加载都必须重新请求，不写入 sessionStorage/localStorage。
+// 模块级变量仅用于本次页面会话内复用，避免同一页面每次 seal() 都重复请求。
+let memory: PublicKeyInfo | null = null
 
 export async function getPublicKey(force = false): Promise<PublicKeyInfo> {
-  if (!force) {
-    const cached = readCache()
-    if (cached) return cached
-  }
+  if (!force && memory) return memory
   const response = await api.get('/crypto/public-key')
   const body = response.data
   if (body.code !== 0 || !body.payload) {
     throw { code: body.code, messageKey: body.messageKey || 'internal', message: body.message }
   }
   const info = body.payload as PublicKeyInfo
-  const withTime = { ...info, fetchedAt: Date.now() }
-  memory = withTime
-  sessionStorage.setItem(CACHE_KEY, JSON.stringify(withTime))
+  memory = info
   return info
 }
 
 export async function refreshPublicKey(force = true): Promise<PublicKeyInfo> {
-  sessionStorage.removeItem(CACHE_KEY)
   memory = null
   return getPublicKey(force)
 }

@@ -3,9 +3,10 @@
 # 也可用 ACC_ 前缀环境变量覆盖，例如 ACC_SERVER__BIND=0.0.0.0:8000（双下划线分层）。
 
 [server]
-bind = "0.0.0.0:9999"
+# 后端只监听 9998（纯 API）；对外入口是 Caddy 静态站点的 9999
+bind = "0.0.0.0:9998"
 base_path = "/dsp.saves/api"
-# 对外地址，用于 Cookie Path 与前端展示；生产必须是 https
+# 对外地址（Caddy 入口），必须与浏览器地址栏同源；生产必须是 https
 public_url = "https://${DOMAIN}"
 # 只有来自这些网段的 X-Forwarded-For 才可信（Caddy / Docker 内网）
 trusted_proxy_cidrs = ["127.0.0.1/32", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"]

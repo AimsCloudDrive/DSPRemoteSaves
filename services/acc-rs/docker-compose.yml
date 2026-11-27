@@ -3,7 +3,8 @@ name: dsp-saves
 services:
   app:
     build:
-      context: .
+      context: ../acc-rs
+      dockerfile: Dockerfile
     restart: unless-stopped
     env_file: .env
     depends_on:
@@ -11,14 +12,17 @@ services:
         condition: service_healthy
       redis:
         condition: service_started
+    environment:
+      # example 配置默认 https://${DOMAIN}；本地由 Caddy:9999 提供同源入口
+      ACC_SERVER__PUBLIC_URL: http://localhost:9999
     volumes:
       - ./data:/app/data
       - ./saves:/app/saves
       - ./config.example.toml:/app/config.toml:ro
     expose:
-      - "9999"
+      - "9998"
     healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9999/healthz"]
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9998/healthz"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -82,25 +86,22 @@ services:
       mc anonymous set none local/$$BACKUP_BUCKET || true;
       echo 'minio bucket ready';"
 
-  caddy:
-    image: caddy:2
+  web:
+    build:
+      context: ../web
+      dockerfile: Dockerfile
+    image: dsp-saves-web:dev
+    container_name: dsp-saves-web
     restart: unless-stopped
     depends_on:
-      - app
+      app:
+        condition: service_healthy
     ports:
-      - "80:80"
-      - "443:443"
+      - "9999:9999"
     environment:
-      DOMAIN: ${DOMAIN}
-      ADMIN_ALLOW_CIDRS: ${ADMIN_ALLOW_CIDRS}
-    volumes:
-      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
-      - caddy-data:/data
-      - caddy-config:/config
+      ADMIN_ALLOW_CIDRS: ${ADMIN_ALLOW_CIDRS:-127.0.0.1/32 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16}
 
 volumes:
   mongo-data:
   redis-data:
   minio-data:
-  caddy-data:
-  caddy-config:

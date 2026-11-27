@@ -21,6 +21,8 @@ export interface ApiErrorInfo {
   status?: number
 }
 
+// 同源相对路径：生产由 Caddy:9999 把 /dsp.saves/api 反代到 Rust 后端 9998；
+// 开发由 Vite 代理到本地 9998。无需配置跨域。
 const baseURL = import.meta.env.VITE_API_BASE || '/dsp.saves/api'
 
 export const api = axios.create({

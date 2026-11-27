@@ -55,7 +55,8 @@ pub struct ServerConfig {
 impl Default for ServerConfig {
     fn default() -> Self {
         Self {
-            bind: "0.0.0.0:9999".into(),
+            // 9998 只提供 API；对外入口是 Caddy 的 9999（静态站点 + API 反代）
+            bind: "0.0.0.0:9998".into(),
             base_path: "/dsp.saves/api".into(),
             trusted_proxy_cidrs: vec![],
             public_url: "http://localhost:9999".into(),

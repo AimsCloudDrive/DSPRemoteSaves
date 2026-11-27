@@ -1,10 +1,10 @@
 // 端到端契约冒烟测试：国密登录 → 分片上传 → 版本 → 回退 → 删除 → 安全用例
-// 用法：node tests/smoke.mjs   （需先启动 acc-server，默认 http://127.0.0.1:9999/dsp.saves/api）
+// 用法：node tests/smoke.mjs   （需先启动 acc-server，默认 http://127.0.0.1:9998/dsp.saves/api）
 import pkg from 'sm-crypto'
 import { createHash, randomBytes } from 'node:crypto'
 
 const { sm2, sm4 } = pkg
-const BASE = process.env.BASE || 'http://127.0.0.1:9999/dsp.saves/api'
+const BASE = process.env.BASE || 'http://127.0.0.1:9998/dsp.saves/api'
 const USER = process.env.SMOKE_USER || 'admin'
 const PASS = process.env.SMOKE_PASS || ''
 
@@ -259,26 +259,18 @@ async function main() {
   const purgeBody = await json(purge)
   check('彻底删除成功', purgeBody.code === 0, JSON.stringify(purgeBody))
 
-  console.log('\n[7] 审计与统计（管理端受众）')
-  const adminSealed = seal([PASS])
-  const adminLogin = await call('POST', '/admin/auth/login', {
-    body: {
-      userName: USER,
-      password: adminSealed.values[0],
-      timestamp: Date.now(),
-      nonce: randomBytes(8).toString('hex'),
-    },
-    headers: adminSealed.headers,
+  console.log('\n[7] 统一 token 与角色鉴权')
+  // 统一门户签发 user 受众 token；管理员凭数据库角色访问管理端。
+  const adminToken = session.token
+  const adminOnly = await call('GET', '/admin/users?page=1', {
+    headers: { authorization: `Bearer ${adminToken}` },
   })
-  const adminBody = await json(adminLogin)
-  check('管理端登录成功', adminBody.code === 0, JSON.stringify(adminBody))
-
-  const userTokenAsAdmin = await call('GET', '/admin/users?page=1', {
-    headers: { authorization: `Bearer ${session.token}` },
-  })
-  check('用户受众 token 被管理端拒绝', userTokenAsAdmin.status === 401 || (await json(userTokenAsAdmin)).code === 1002)
-
-  const adminToken = adminBody.payload?.token
+  const adminOnlyBody = await json(adminOnly)
+  check(
+    '管理员用统一 token 可访问管理端',
+    adminOnly.status === 200 && adminOnlyBody.code === 0,
+    JSON.stringify(adminOnlyBody),
+  )
   const audit = await call('GET', '/admin/audit?page=1&pageSize=5', {
     headers: { authorization: `Bearer ${adminToken}` },
   })
@@ -290,6 +282,43 @@ async function main() {
   })
   const overviewBody = await json(overview)
   check('概览可读', overviewBody.code === 0 && overviewBody.payload.users.total >= 1, JSON.stringify(overviewBody))
+
+  console.log('\n[8] 普通用户访问管理端被拒绝')
+  const plainUser = 'smoke_plain'
+  const plainPass = 'Smoke@2026Pass!'
+  const createdSealed = seal([plainPass])
+  // 已存在时忽略 UserExists，保证重复运行仍能登录同一账号。
+  await call('POST', '/admin/users', {
+    body: {
+      userName: plainUser,
+      password: createdSealed.values[0],
+      role: 'user',
+      timestamp: Date.now(),
+      nonce: randomBytes(8).toString('hex'),
+    },
+    headers: { ...createdSealed.headers, authorization: `Bearer ${adminToken}` },
+  })
+  const plainSealed = seal([plainPass])
+  const plainLogin = await call('POST', '/auth/login', {
+    body: {
+      userName: plainUser,
+      password: plainSealed.values[0],
+      timestamp: Date.now(),
+      nonce: randomBytes(8).toString('hex'),
+    },
+    headers: plainSealed.headers,
+  })
+  const plainBody = await json(plainLogin)
+  check('普通用户统一登录成功', plainBody.code === 0, JSON.stringify(plainBody))
+  const denied = await call('GET', '/admin/users?page=1', {
+    headers: { authorization: `Bearer ${plainBody.payload?.token}` },
+  })
+  const deniedBody = await json(denied)
+  check(
+    '普通用户访问管理端返回 403 无权限',
+    denied.status === 403 && deniedBody.code === 1003 && deniedBody.messageKey === 'forbidden',
+    JSON.stringify(deniedBody),
+  )
 
   console.log(`\n结果：${passed} 通过，${failed} 失败`)
   if (failed > 0) process.exit(1)

@@ -16,7 +16,6 @@ pub mod state;
 pub mod storage;
 pub mod tasks;
 pub mod util;
-pub mod web;
 
 use crate::cache::Cache;
 use crate::config::Config;
@@ -163,11 +162,29 @@ pub async fn bootstrap(cfg: Config) -> anyhow::Result<(AppState, tokio::sync::mp
     Ok((state, rx))
 }
 
+/// 日志时间戳统一使用北京时间（UTC+8），不依赖容器/宿主机 TZ。
+pub struct BeijingTime;
+
+impl tracing_subscriber::fmt::time::FormatTime for BeijingTime {
+    fn format_time(
+        &self,
+        writer: &mut tracing_subscriber::fmt::format::Writer<'_>,
+    ) -> std::fmt::Result {
+        use chrono::{FixedOffset, Utc};
+        const CN: i32 = 8 * 3600;
+        let offset = FixedOffset::east_opt(CN).expect("UTC+8 偏移合法");
+        let now = Utc::now().with_timezone(&offset);
+        write!(writer, "{}", now.format("%Y-%m-%dT%H:%M:%S%.6f%:z"))
+    }
+}
+
 fn init_tracing(cfg: &Config) {
     let filter = EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| EnvFilter::new(cfg.log.level.clone()));
 
-    let builder = tracing_subscriber::fmt().with_env_filter(filter);
+    let builder = tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_timer(BeijingTime);
     if cfg.log.format.eq_ignore_ascii_case("json") {
         builder.json().with_current_span(true).init();
     } else {

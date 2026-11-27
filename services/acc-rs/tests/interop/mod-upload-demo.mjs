@@ -8,7 +8,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import { writeFile, rm } from 'node:fs/promises'
 
 const { sm2, sm4 } = pkg
-const BASE = process.env.BASE || 'http://127.0.0.1:9999/dsp.saves/api'
+const BASE = process.env.BASE || 'http://127.0.0.1:9998/dsp.saves/api'
 const USER = process.env.MOD_USER || 'admin'
 const PASS = process.env.MOD_PASS || ''
 const FILE_NAME = process.env.MOD_FILE || '星系演示存档-01.zip'
