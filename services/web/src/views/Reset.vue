@@ -14,9 +14,14 @@
             <EmailCodeButton :email="email" purpose="reset" />
           </div>
         </el-form-item>
-        <el-form-item :label="t('auth.newPassword')">
+        <el-form-item>
+          <template #label>
+            <span class="dsp-form-label">
+              <span>{{ t('auth.newPassword') }}</span>
+              <PasswordChecklist :password="password" :email="email" />
+            </span>
+          </template>
           <el-input v-model="password" type="password" size="large" show-password autocomplete="new-password" />
-          <PasswordChecklist :password="password" :email="email" />
         </el-form-item>
 
         <el-alert v-if="errorText" :title="errorText" type="error" show-icon :closable="false" style="margin-bottom: 14px" />

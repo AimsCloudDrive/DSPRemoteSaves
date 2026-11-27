@@ -1,0 +1,508 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Favicon 配色器</title>
+<link id="favicon" rel="icon" href="">
+<style>
+  :root {
+    --bg: #F7F9FC;
+    --card: #FFFFFF;
+    --text: #111827;
+    --muted: #5B6472;
+    --line: #E3E8F0;
+    --accent: #2563EB;
+    --radius: 16px;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif;
+    line-height: 1.6;
+  }
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 48px 24px 80px; }
+  header { margin-bottom: 32px; }
+  h1 { font-size: 28px; margin: 0 0 6px; font-weight: 700; }
+  .sub { color: var(--muted); font-size: 14px; margin: 0; }
+
+  .layout { display: grid; grid-template-columns: 1fr 380px; gap: 24px; align-items: start; }
+  .card-preview { grid-column: 1; grid-row: 1; }
+  .card-config { grid-column: 2; grid-row: 1; }
+  @media (max-width: 900px) {
+    .layout { grid-template-columns: 1fr; }
+    .card-preview { grid-column: 1; grid-row: 1; }
+    .card-config { grid-column: 1; grid-row: 2; }
+  }
+
+  .card {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    padding: 24px;
+  }
+  .card h2 { font-size: 16px; margin: 0 0 20px; font-weight: 700; }
+  .section-title { font-size: 12px; color: var(--muted); font-weight: 600; margin: 24px 0 10px; }
+  .section-title:first-child { margin-top: 0; }
+
+  .help { font-size: 12px; color: var(--muted); background: #F5F7FA; padding: 10px 12px; border-radius: 8px; margin-bottom: 10px; }
+  code.inline { font-family: ui-monospace, Menlo, monospace; font-size: 12px; background: #E8EDF5; padding: 1px 5px; border-radius: 4px; }
+  textarea {
+    width: 100%; min-height: 150px; padding: 12px; resize: vertical;
+    font-family: ui-monospace, Menlo, monospace; font-size: 12px; line-height: 1.5;
+    color: var(--text); background: #FAFBFD; border: 1px solid var(--line); border-radius: 10px;
+  }
+  .status { font-size: 12px; color: var(--muted); background: #F5F7FA; padding: 8px 12px; border-radius: 8px; margin-top: 10px; }
+  .status.warn { color: #B45309; background: #FFF7ED; }
+  .status.error { color: #B91C1C; background: #FEF2F2; }
+
+  .slot-row { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
+  .slot-row input[type="color"] {
+    width: 44px; height: 44px; flex: 0 0 auto; padding: 0; border: 1px solid var(--line);
+    border-radius: 10px; background: none; cursor: pointer;
+  }
+  .slot-meta { flex: 1; min-width: 0; }
+  .slot-name { font-size: 13px; font-weight: 600; }
+  .slot-hex { font-family: ui-monospace, Menlo, monospace; font-size: 12px; color: var(--muted); }
+  .slot-default { font-size: 11px; color: #98A1B2; }
+  .empty-hint { font-size: 12px; color: var(--muted); }
+
+  .presets { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
+  .preset {
+    display: flex; align-items: center; gap: 10px; padding: 10px 12px;
+    border: 1px solid var(--line); border-radius: 10px; background: #fff;
+    cursor: pointer; font-size: 13px; color: var(--text); text-align: left;
+  }
+  .preset:hover { border-color: var(--accent); }
+  .swatch { display: flex; flex: 0 0 auto; }
+  .swatch i { width: 14px; height: 14px; border-radius: 50%; display: block; border: 1.5px solid #fff; }
+  .swatch i + i { margin-left: -5px; }
+
+  .btn {
+    width: 100%; margin-top: 10px; padding: 11px 14px; border: none; border-radius: 10px;
+    background: var(--accent); color: #fff; font-size: 13px; font-weight: 600; cursor: pointer;
+  }
+  .btn:hover { opacity: .9; }
+  .btn.ghost { background: #fff; color: var(--text); border: 1px solid var(--line); }
+  .btn-row { display: flex; gap: 10px; }
+  .btn-row .btn { margin-top: 10px; }
+
+  .preview-block { margin-bottom: 20px; }
+  .preview-block:last-child { margin-bottom: 0; }
+  .stage {
+    display: flex; align-items: center; justify-content: center; gap: 28px;
+    min-height: 180px; background: #F2F5FA; border-radius: 12px; padding: 24px;
+  }
+  .stage.dark { background: #1E2A63; }
+  .sizes { display: flex; align-items: flex-end; justify-content: center; gap: 32px; }
+  .size-item { display: flex; flex-direction: column; align-items: center; gap: 10px; }
+  .size-item span { font-size: 12px; color: var(--muted); }
+
+  .browser { border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+  .browser-bar { display: flex; align-items: flex-end; gap: 6px; padding: 10px 12px 0; background: #E9EDF4; }
+  .browser.dark .browser-bar { background: #20293A; }
+  .tab {
+    display: flex; align-items: center; gap: 8px; padding: 8px 14px; font-size: 12px;
+    border-radius: 8px 8px 0 0; background: #fff; color: var(--text);
+  }
+  .browser.dark .tab { background: #2E3A4D; color: #F3F6FA; }
+  .tab.other { background: transparent; color: var(--muted); }
+  .browser.dark .tab.other { color: #AAB4C4; }
+  .tab img { width: 16px; height: 16px; display: block; }
+  .browser-page {
+    background: #fff; border-top: 1px solid var(--line); height: 56px;
+    display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 12px;
+  }
+  .browser.dark .browser-page { background: #252F40; color: #AAB4C4; border-color: #36425A; }
+
+  code { font-family: ui-monospace, Menlo, monospace; font-size: 12px; word-break: break-all; }
+  .codebox { background: #F5F7FA; border: 1px solid var(--line); border-radius: 10px; padding: 14px; color: var(--muted); }
+  .toast {
+    position: fixed; left: 50%; bottom: 32px; transform: translateX(-50%) translateY(20px);
+    background: #111827; color: #fff; padding: 10px 18px; border-radius: 8px; font-size: 13px;
+    opacity: 0; pointer-events: none; transition: .25s;
+  }
+  .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Favicon 配色器</h1>
+    <p class="sub">粘贴带颜色占位符的 SVG，自动解析成色盘并实时预览；占位符写法 <code class="inline">$[位置名称:#RRGGBB]</code>。</p>
+  </header>
+
+  <div class="layout">
+    <div class="card card-config">
+      <h2>配色控制</h2>
+
+      <div class="section-title">SVG 代码</div>
+      <div class="help">同一名称的占位符共用一个色盘，按首次出现顺序罗列。</div>
+      <textarea id="svgCode" spellcheck="false" aria-label="SVG 代码"></textarea>
+      <div class="status" id="statusLine"></div>
+      <div class="btn-row">
+        <button class="btn ghost" id="applyBtn">应用代码</button>
+        <button class="btn ghost" id="undoCodeBtn">撤销代码修改</button>
+      </div>
+      <button class="btn ghost" id="restoreCodeBtn">恢复内置示例</button>
+
+      <div class="section-title">颜色占位符</div>
+      <div id="slotsBox"></div>
+      <button class="btn ghost" id="restoreColorsBtn">恢复默认配色</button>
+
+      <div id="presetsSection">
+        <div class="section-title">预设配色（仅内置示例）</div>
+        <div class="presets" id="presets"></div>
+      </div>
+
+      <button class="btn" id="copyBtn">复制 SVG 代码</button>
+      <button class="btn ghost" id="downloadBtn">下载 favicon.svg</button>
+    </div>
+
+    <div class="card card-preview">
+      <h2>效果预览</h2>
+
+      <div class="preview-block">
+        <div class="section-title">大图（透明底）</div>
+        <div class="stage"><img id="heroLight" alt="图标预览" style="width:128px;height:128px;"></div>
+      </div>
+
+      <div class="preview-block">
+        <div class="section-title">小尺寸清晰度</div>
+        <div class="stage"><div class="sizes" id="sizes"></div></div>
+      </div>
+
+      <div class="preview-block">
+        <div class="section-title">浏览器标签栏 · 浅色</div>
+        <div class="browser">
+          <div class="browser-bar">
+            <div class="tab"><img class="tab-icon" alt="">DSPRemoteSaves</div>
+            <div class="tab other">关于</div>
+            <div class="tab other">文档</div>
+          </div>
+          <div class="browser-page">dsp.saves.nevermonarch.cn</div>
+        </div>
+      </div>
+
+      <div class="preview-block">
+        <div class="section-title">浏览器标签栏 · 深色</div>
+        <div class="browser dark">
+          <div class="browser-bar">
+            <div class="tab"><img class="tab-icon" alt="">DSPRemoteSaves</div>
+            <div class="tab other">关于</div>
+            <div class="tab other">文档</div>
+          </div>
+          <div class="browser-page">dsp.saves.nevermonarch.cn</div>
+        </div>
+      </div>
+
+      <div class="preview-block">
+        <div class="section-title">最终 SVG（占位符已替换）</div>
+        <div class="codebox"><code id="codeOut"></code></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast">已复制</div>
+
+<script>
+  var DEFAULT_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">' +
+    '<ellipse cx="32" cy="32" rx="26" ry="10" transform="rotate(-25 32 32)" fill="none" stroke="#ffffff" stroke-width="7"/>' +
+    '<ellipse cx="32" cy="32" rx="26" ry="10" transform="rotate(-25 32 32)" fill="none" stroke="$[轨道:#7C3AED]" stroke-width="3.5"/>' +
+    '<circle cx="32" cy="32" r="12" fill="$[星球:#C084FC]" stroke="#ffffff" stroke-width="2.5"/>' +
+    '<circle cx="52" cy="22" r="4" fill="#ffffff" stroke="$[轨道:#7C3AED]" stroke-width="2"/>' +
+    '</svg>';
+
+  var PRESETS = [
+    { name: "A · 经典青", colors: { "星球": "#22D3EE", "轨道": "#0891B2" } },
+    { name: "B · 深空蓝", colors: { "星球": "#60A5FA", "轨道": "#2563EB" } },
+    { name: "C · 星云紫", colors: { "星球": "#C084FC", "轨道": "#7C3AED" } },
+    { name: "D · 熔金橙", colors: { "星球": "#FBBF24", "轨道": "#D97706" } },
+    { name: "E · 极光绿", colors: { "星球": "#4ADE80", "轨道": "#16A34A" } }
+  ];
+
+  var PLACEHOLDER_RE = /\$\[([^:\[\]]+):([^\]]+)\]/g;
+
+  var state = { template: DEFAULT_SVG, baseline: DEFAULT_SVG, slots: [], colors: {}, usingDefault: true };
+
+  var svgCode = document.getElementById("svgCode");
+  var slotsBox = document.getElementById("slotsBox");
+  var presetsSection = document.getElementById("presetsSection");
+  var presetsBox = document.getElementById("presets");
+  var statusLine = document.getElementById("statusLine");
+  var codeOut = document.getElementById("codeOut");
+  var toast = document.getElementById("toast");
+
+  function normalize(s) { return String(s || "").replace(/\s+/g, " ").trim(); }
+
+  function normalizeHex(value) {
+    if (!value) return null;
+    var v = String(value).trim().toUpperCase();
+    if (/^#([0-9A-F]{3})$/.test(v)) {
+      return "#" + v.charAt(1) + v.charAt(1) + v.charAt(2) + v.charAt(2) + v.charAt(3) + v.charAt(3);
+    }
+    if (/^#([0-9A-F]{6})$/.test(v)) return v;
+    return null;
+  }
+
+  function sanitize(svg) {
+    return String(svg)
+      .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "")
+      .replace(/\son[a-z]+\s*=\s*(["']).*?\1/gi, "")
+      .replace(/javascript:/gi, "");
+  }
+
+  function parseSlots(svg) {
+    var slots = [];
+    var seen = {};
+    var match;
+    PLACEHOLDER_RE.lastIndex = 0;
+    while ((match = PLACEHOLDER_RE.exec(svg)) !== null) {
+      var name = match[1].trim();
+      if (!name || seen[name]) continue;
+      seen[name] = true;
+      slots.push({ name: name, defaultColor: normalizeHex(match[2]) || "#888888" });
+    }
+    return slots;
+  }
+
+  function renderSvg() {
+    return sanitize(state.template).replace(PLACEHOLDER_RE, function (full, name, fallback) {
+      var key = String(name).trim();
+      return state.colors[key] || normalizeHex(fallback) || "#888888";
+    });
+  }
+
+  function dataURI(svg) {
+    return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+  }
+
+  function updateStatus(extraError) {
+    if (extraError) {
+      statusLine.textContent = extraError;
+      statusLine.className = "status error";
+      return;
+    }
+    var codeChanged = normalize(state.template) !== normalize(state.baseline);
+    var colorsChanged = state.slots.some(function (slot) {
+      return state.colors[slot.name] !== slot.defaultColor;
+    });
+    var unapplied = normalize(svgCode.value) !== normalize(state.template);
+    var parts = [state.usingDefault ? "内置模板" : "自定义代码"];
+    if (unapplied) parts.push("代码有未应用的修改");
+    if (codeChanged) parts.push("代码已修改");
+    else if (colorsChanged) parts.push("配色已修改");
+    else parts.push("已恢复默认");
+    parts.push(state.slots.length + " 个占位符");
+    statusLine.textContent = parts.join(" · ");
+    statusLine.className = "status" + (unapplied ? " warn" : "");
+  }
+
+  function renderPickers() {
+    slotsBox.innerHTML = "";
+    if (!state.slots.length) {
+      var hint = document.createElement("div");
+      hint.className = "empty-hint";
+      hint.textContent = "未检测到占位符，预览将直接使用代码原样。";
+      slotsBox.appendChild(hint);
+      return;
+    }
+    state.slots.forEach(function (slot) {
+      var row = document.createElement("div");
+      row.className = "slot-row";
+
+      var picker = document.createElement("input");
+      picker.type = "color";
+      picker.value = state.colors[slot.name];
+      picker.setAttribute("aria-label", slot.name);
+      picker.addEventListener("input", function () {
+        state.colors[slot.name] = picker.value.toUpperCase();
+        hex.textContent = state.colors[slot.name];
+        renderPreview();
+      });
+
+      var meta = document.createElement("div");
+      meta.className = "slot-meta";
+      var name = document.createElement("div");
+      name.className = "slot-name";
+      name.textContent = slot.name;
+      var hex = document.createElement("div");
+      hex.className = "slot-hex";
+      hex.textContent = state.colors[slot.name];
+      var def = document.createElement("div");
+      def.className = "slot-default";
+      def.textContent = "默认 " + slot.defaultColor;
+      meta.appendChild(name);
+      meta.appendChild(hex);
+      meta.appendChild(def);
+
+      row.appendChild(picker);
+      row.appendChild(meta);
+      slotsBox.appendChild(row);
+    });
+  }
+
+  function renderPresets() {
+    presetsSection.style.display = state.usingDefault ? "" : "none";
+    presetsBox.innerHTML = "";
+    if (!state.usingDefault) return;
+    PRESETS.forEach(function (preset) {
+      var btn = document.createElement("button");
+      btn.className = "preset";
+      btn.type = "button";
+      var sw = document.createElement("span");
+      sw.className = "swatch";
+      state.slots.forEach(function (slot) {
+        var dot = document.createElement("i");
+        dot.style.background = preset.colors[slot.name] || slot.defaultColor;
+        sw.appendChild(dot);
+      });
+      var txt = document.createElement("span");
+      txt.textContent = preset.name;
+      btn.appendChild(sw);
+      btn.appendChild(txt);
+      btn.addEventListener("click", function () {
+        state.slots.forEach(function (slot) {
+          if (preset.colors[slot.name]) state.colors[slot.name] = preset.colors[slot.name];
+        });
+        renderPickers();
+        renderPreview();
+      });
+      presetsBox.appendChild(btn);
+    });
+  }
+
+  function renderPreview() {
+    var svg = renderSvg();
+    var uri = dataURI(svg);
+
+    document.getElementById("favicon").href = uri;
+    document.getElementById("heroLight").src = uri;
+
+    var sizes = document.getElementById("sizes");
+    sizes.innerHTML = "";
+    [16, 32, 48, 64].forEach(function (size) {
+      var item = document.createElement("div");
+      item.className = "size-item";
+      var img = document.createElement("img");
+      img.src = uri;
+      img.width = size;
+      img.height = size;
+      img.alt = size + "px";
+      var label = document.createElement("span");
+      label.textContent = size + " px";
+      item.appendChild(img);
+      item.appendChild(label);
+      sizes.appendChild(item);
+    });
+
+    var tabIcons = document.querySelectorAll(".tab-icon");
+    for (var i = 0; i < tabIcons.length; i++) tabIcons[i].src = uri;
+
+    codeOut.textContent = svg;
+    updateStatus();
+  }
+
+  function applyTemplate(text) {
+    if (text.indexOf("<svg") === -1) {
+      updateStatus("代码无效：未找到 <svg> 标签");
+      return false;
+    }
+    var slots = parseSlots(text);
+    var nextColors = {};
+    slots.forEach(function (slot) {
+      nextColors[slot.name] = state.colors[slot.name] || slot.defaultColor;
+    });
+    state.template = text;
+    state.slots = slots;
+    state.colors = nextColors;
+    state.usingDefault = normalize(text) === normalize(DEFAULT_SVG);
+    renderPickers();
+    renderPresets();
+    renderPreview();
+    return true;
+  }
+
+  function showToast(msg) {
+    toast.textContent = msg;
+    toast.classList.add("show");
+    clearTimeout(showToast.timer);
+    showToast.timer = setTimeout(function () { toast.classList.remove("show"); }, 1600);
+  }
+
+  var debounceTimer;
+  svgCode.addEventListener("input", function () {
+    clearTimeout(debounceTimer);
+    debounceTimer = setTimeout(function () { applyTemplate(svgCode.value); }, 300);
+    updateStatus();
+  });
+
+  document.getElementById("applyBtn").addEventListener("click", function () {
+    clearTimeout(debounceTimer);
+    if (applyTemplate(svgCode.value)) {
+      state.baseline = svgCode.value;
+      svgCode.value = state.baseline;
+      updateStatus();
+    }
+  });
+
+  document.getElementById("undoCodeBtn").addEventListener("click", function () {
+    clearTimeout(debounceTimer);
+    svgCode.value = state.baseline;
+    applyTemplate(state.baseline);
+    showToast("已撤销代码修改");
+  });
+
+  document.getElementById("restoreCodeBtn").addEventListener("click", function () {
+    clearTimeout(debounceTimer);
+    state.colors = {};
+    state.baseline = DEFAULT_SVG;
+    svgCode.value = DEFAULT_SVG;
+    applyTemplate(DEFAULT_SVG);
+    showToast("已恢复内置示例");
+  });
+
+  document.getElementById("restoreColorsBtn").addEventListener("click", function () {
+    state.slots.forEach(function (slot) { state.colors[slot.name] = slot.defaultColor; });
+    renderPickers();
+    renderPreview();
+    showToast("已恢复默认配色");
+  });
+
+  document.getElementById("copyBtn").addEventListener("click", function () {
+    var svg = renderSvg();
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(svg).then(function () { showToast("已复制 SVG 代码"); });
+    } else {
+      var ta = document.createElement("textarea");
+      ta.value = svg;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      document.body.removeChild(ta);
+      showToast("已复制 SVG 代码");
+    }
+  });
+
+  document.getElementById("downloadBtn").addEventListener("click", function () {
+    var svg = renderSvg();
+    var blob = new Blob([svg], { type: "image/svg+xml;charset=utf-8" });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement("a");
+    a.href = url;
+    a.download = "favicon.svg";
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    showToast("已下载 favicon.svg");
+  });
+
+  svgCode.value = DEFAULT_SVG;
+  applyTemplate(DEFAULT_SVG);
+</script>
+</body>
+</html>

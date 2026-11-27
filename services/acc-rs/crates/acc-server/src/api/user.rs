@@ -1,6 +1,6 @@
 //! 用户门户：自己的存档列表、上传/覆盖、版本时间线、回退、删除与用量。
 
-use crate::api::ClientIp;
+use crate::api::{ClientIp, PageQuery};
 use crate::auth::CurrentUser;
 use crate::error::{ok, AppError, AppResult, ErrorCode};
 use crate::repo::{self, Profile};
@@ -72,24 +72,57 @@ fn save_json(state: &AppState, user: &Profile, save: &repo::SaveDoc) -> Value {
 async fn list_saves(
     State(state): State<AppState>,
     CurrentUser(profile): CurrentUser,
+    Query(page): Query<PageQuery>,
 ) -> AppResult<impl IntoResponse> {
+    let paging = page.pagination();
     let key = keys::saves_list(profile.id);
-    if let Some(cached) = state.cache.get_json::<Value>(&key).await {
-        return Ok(ok(cached));
+    // 仅全量请求走缓存（缓存里存的是完整列表）；分页请求直接查库，避免按页缓存一致性问题
+    if !page.paged() {
+        if let Some(cached) = state.cache.get_json::<Value>(&key).await {
+            return Ok(ok(cached));
+        }
     }
-    let saves = repo::list_saves(&state.db, profile.id).await?;
-    let total: i64 = saves.iter().map(|s| s.size_bytes).sum();
+    let (files, total, total_bytes) = if page.paged() {
+        let total = repo::count_saves(&state.db, profile.id).await? as i64;
+        let total_bytes = repo::sum_saves_bytes(&state.db, profile.id).await?;
+        let saves = repo::list_saves_paged(
+            &state.db,
+            profile.id,
+            paging.skip(),
+            paging.limit() as i64,
+        )
+        .await?;
+        (
+            saves.iter().map(|s| save_json(&state, &profile, s)).collect::<Vec<_>>(),
+            total,
+            total_bytes,
+        )
+    } else {
+        let saves = repo::list_saves(&state.db, profile.id).await?;
+        let total = saves.len() as i64;
+        let total_bytes = saves.iter().map(|s| s.size_bytes).sum();
+        (
+            saves.iter().map(|s| save_json(&state, &profile, s)).collect::<Vec<_>>(),
+            total,
+            total_bytes,
+        )
+    };
     let payload = json!({
-        "files": saves.iter().map(|s| save_json(&state, &profile, s)).collect::<Vec<_>>(),
-        "totalBytes": total,
+        "files": files,
+        "totalBytes": total_bytes,
         "quotaBytes": profile.quota_bytes,
         "usedBytes": profile.used_bytes,
         "reservedBytes": profile.reserved_bytes,
+        "total": total,
+        "page": paging.page.unwrap_or(1).max(1),
+        "pageSize": paging.limit(),
     });
-    state
-        .cache
-        .set_json(&key, &payload, state.cfg.redis.ttl.file_list_seconds)
-        .await;
+    if !page.paged() {
+        state
+            .cache
+            .set_json(&key, &payload, state.cfg.redis.ttl.file_list_seconds)
+            .await;
+    }
     Ok(ok(payload))
 }
 
@@ -287,12 +320,20 @@ async fn list_versions(
     State(state): State<AppState>,
     CurrentUser(profile): CurrentUser,
     Path(name): Path<String>,
+    Query(page): Query<PageQuery>,
 ) -> AppResult<impl IntoResponse> {
     let file_name = Storage::validate_file_name(&name)?;
     let save = repo::find_save(&state.db, profile.id, &file_name)
         .await?
         .ok_or_else(|| AppError::new(ErrorCode::FileNotFound))?;
-    let versions = repo::list_versions(&state.db, save.id, 500).await?;
+    let paging = page.pagination();
+    let total = repo::count_versions(&state.db, save.id).await? as i64;
+    let versions = if page.paged() {
+        repo::list_versions_paged(&state.db, save.id, paging.skip(), paging.limit() as i64).await?
+    } else {
+        // 旧语义：不传分页参数时最多返回 500 条，保持兼容
+        repo::list_versions(&state.db, save.id, 500).await?
+    };
     let items: Vec<Value> = versions
         .iter()
         .map(|v| {
@@ -311,6 +352,9 @@ async fn list_versions(
         "fileName": save.file_name,
         "currentSeq": save.current_seq,
         "versions": items,
+        "total": total,
+        "page": paging.page.unwrap_or(1).max(1),
+        "pageSize": paging.limit(),
     })))
 }
 

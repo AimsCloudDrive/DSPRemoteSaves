@@ -61,6 +61,15 @@
 | 必须 | Docker、1Panel、frps | Docker、frpc、1panel-network |
 | 建议 | ≥2G 内存 | ≥4G 内存，构建镜像时限制并行任务 |
 
+前端工具链（仅本地开发/验证需要，服务器不需要安装 Node）：
+
+- Node：`^24.0.0`（本地实测 24.11.1）
+- pnpm：`12.23.0`，已通过 `services/web/package.json` 的 `packageManager` 字段锁定
+- Vite：`8.4.0`，`@vitejs/plugin-vue`：`6.0.11`
+
+`package-lock.json` 与 `pnpm-lock.yaml` 均已同步；web 镜像内部使用 `node:24-alpine` + npm 构建，
+因此服务器上只需 Docker，不需要 Node/pnpm。
+
 内网已有基础设施：
 
 - `dsp-mongo` / `dsp-minio`：compose 在 `/media/aims/installed/dsp-infra`，同 `1panel-network`，别名 `mongo` / `minio`。
@@ -130,11 +139,11 @@ sudo cp -a /opt/dsp-saves/src.new/web /opt/dsp-saves/web
 
 # 后端 API 镜像（构建上下文 acc-rs；--network=host 必需）
 sudo docker build --network=host --build-arg CARGO_BUILD_JOBS=2 \
-  -t dsp-saves-api:2.1.0 -f Dockerfile /opt/dsp-saves/acc-rs
+  -t dsp-saves-api:2.1.0 -f /opt/dsp-saves/acc-rs/Dockerfile /opt/dsp-saves/acc-rs
 
 # 前端 + Caddy 镜像（构建上下文 web，内置 web/Caddyfile）
 sudo docker build --network=host \
-  -t dsp-saves-web:2.1.0 -f Dockerfile /opt/dsp-saves/web
+  -t dsp-saves-web:2.1.0 -f /opt/dsp-saves/web/Dockerfile /opt/dsp-saves/web
 ```
 
 `--network=host` 必需（容器内 DNS 解析失败会卡在 apt/npm）；后端镜像基础层只能从
@@ -147,7 +156,13 @@ sudo docker pull docker.1panel.live/library/debian:bookworm-slim
 sudo docker tag docker.1panel.live/library/debian:bookworm-slim debian:bookworm-slim
 sudo docker pull docker.1panel.live/library/caddy:2-alpine
 sudo docker tag docker.1panel.live/library/caddy:2-alpine caddy:2-alpine
+sudo docker pull docker.1panel.live/library/node:24-alpine
+sudo docker tag docker.1panel.live/library/node:24-alpine node:24-alpine
 ```
+
+本地构建机已用 Node 24.11.1 + pnpm 12.23.0 验证前端：
+`pnpm install` 与 `pnpm run build` 均成功（Vite 8.4.0 转换 1708 个模块，约 2.2 秒），
+`type-check` 与 `i18n:check`（271 个 key）也通过。构建产物不需要上传，服务器镜像会从源码重新构建。
 
 ## 5. 内网侧：配置与启动
 
@@ -236,13 +251,30 @@ Caddy 行为（`web/Caddyfile`，已烘焙进 web 镜像）：
 
 ### 5.4 启动与初始化
 
+**过渡阶段（前端仍在改造，先只部署后端）**：用后端专用 compose，project/container 名与旧服务隔离，
+不影响仍占用 9999 的旧容器：
+
 ```bash
 sudo mkdir -p /opt/dsp-saves/{data,saves} /media/aims/data/dsp-backup
-sudo cp /opt/dsp-saves/acc-rs/docker-compose.server.lan.yml /opt/dsp-saves/app/
+sudo cp /opt/dsp-saves/acc-rs/docker-compose.server.lan.api.yml /opt/dsp-saves/app/
 sudo cp /opt/dsp-saves/acc-rs/config.server.lan.toml /opt/dsp-saves/app/
 sudo cp /opt/dsp-saves/acc-rs/.env.server.lan /opt/dsp-saves/app/
 cd /opt/dsp-saves/app
 
+sudo docker compose -f docker-compose.server.lan.api.yml up -d --build
+curl -s http://127.0.0.1:9998/healthz
+```
+
+该过渡 compose 只起 `dsp-saves-api` 容器（9998），调试期端口绑定 `0.0.0.0:9998`，
+方便本地 Vite 开发服务器直连 `http://192.168.0.101:9998`（可用 `VITE_API_TARGET` 覆盖）。
+公网 9999 仍由旧服务/FRP 负责；前端改造完成后再切换到下面的完整 compose，
+并把 9998 收回 `127.0.0.1` 由 Caddy 反代。
+
+**完整部署（前端就绪后）**：
+
+```bash
+cd /opt/dsp-saves/app
+sudo cp /opt/dsp-saves/acc-rs/docker-compose.server.lan.yml .
 sudo docker compose -f docker-compose.server.lan.yml up -d --build
 sudo docker compose -f docker-compose.server.lan.yml exec app \
   acc-cli --config /app/config.toml admin create --username admin --password '<强密码>'
@@ -296,13 +328,13 @@ sudo docker compose -f docker-compose.server.lan.yml logs -f app
 sudo docker compose -f docker-compose.server.lan.yml restart
 sudo docker compose -f docker-compose.server.lan.yml ps
 
-# 只更新前端（前端源码在 services/web）
-sudo docker build --network=host -t dsp-saves-web:2.1.1 -f Dockerfile /opt/dsp-saves/web
+# 只更新前端（前端源码在 services/web；镜像内用 node:24-alpine + npm 构建）
+sudo docker build --network=host -t dsp-saves-web:2.1.1 -f /opt/dsp-saves/web/Dockerfile /opt/dsp-saves/web
 # 改 compose 的 web.image 后 up -d
 
 # 只更新后端（后端源码在 services/acc-rs）
 sudo docker build --network=host --build-arg CARGO_BUILD_JOBS=2 \
-  -t dsp-saves-api:2.1.1 -f Dockerfile /opt/dsp-saves/acc-rs
+  -t dsp-saves-api:2.1.1 -f /opt/dsp-saves/acc-rs/Dockerfile /opt/dsp-saves/acc-rs
 # 改 compose 的 app.image 后 up -d
 
 sudo docker compose -f docker-compose.server.lan.yml exec app \

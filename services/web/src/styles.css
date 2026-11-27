@@ -344,8 +344,57 @@ a {
   color: var(--dsp-muted);
 }
 
+/* 表单标签行：标签文本 + 密码校验状态徽标 */
+.dsp-form-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* 密码校验状态徽标（标签后的小胶囊） */
+.dsp-pwd-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: 10px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: default;
+  white-space: nowrap;
+}
+
+.dsp-pwd-chip .el-icon {
+  font-size: 13px;
+}
+
+.dsp-pwd-chip.ok {
+  color: #16a34a;
+  background: rgba(22, 163, 74, 0.1);
+}
+
+.dsp-pwd-chip.bad {
+  color: #dc2626;
+  background: rgba(220, 38, 38, 0.1);
+}
+
+.dsp-pwd-chip.idle {
+  color: var(--dsp-muted);
+  background: rgba(107, 114, 128, 0.12);
+}
+
+/* 悬浮浮层里的规则清单标题 */
+.dsp-pwd-popover-title {
+  margin-bottom: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--dsp-muted);
+}
+
 .dsp-checklist {
-  margin: 8px 0 0;
+  margin: 0;
   padding: 0;
   list-style: none;
   display: grid;

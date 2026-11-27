@@ -17,11 +17,22 @@
             <EmailCodeButton :email="email" purpose="register" />
           </div>
         </el-form-item>
-        <el-form-item :label="t('auth.password')">
+        <el-form-item>
+          <template #label>
+            <span class="dsp-form-label">
+              <span>{{ t('auth.password') }}</span>
+              <PasswordChecklist :password="password" :user-name="userName" :email="email" />
+            </span>
+          </template>
           <el-input v-model="password" type="password" size="large" show-password autocomplete="new-password" />
-          <PasswordChecklist :password="password" :user-name="userName" :email="email" />
         </el-form-item>
-        <el-form-item :label="t('auth.confirmPassword')">
+        <el-form-item>
+          <template #label>
+            <span class="dsp-form-label">
+              <span>{{ t('auth.confirmPassword') }}</span>
+              <ConfirmPasswordStatus :password="password" :confirm-password="confirm" />
+            </span>
+          </template>
           <el-input v-model="confirm" type="password" size="large" show-password autocomplete="new-password" />
         </el-form-item>
 
@@ -47,6 +58,7 @@ import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import EmailCodeButton from '../components/EmailCodeButton.vue'
 import PasswordChecklist from '../components/PasswordChecklist.vue'
+import ConfirmPasswordStatus from '../components/ConfirmPasswordStatus.vue'
 import { useAuthStore } from '../stores/auth'
 import i18n from '../i18n'
 

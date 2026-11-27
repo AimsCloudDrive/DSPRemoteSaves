@@ -103,16 +103,12 @@
         </el-table-column>
       </el-table>
 
-      <div style="display: flex; justify-content: flex-end; margin-top: 14px">
-        <el-pagination
-          v-model:current-page="query.page"
-          v-model:page-size="query.pageSize"
-          :total="total"
-          :page-sizes="[10, 20, 50, 100]"
-          layout="total, sizes, prev, pager, next"
-          @change="load"
-        />
-      </div>
+      <DspPagination
+        v-model:page="query.page"
+        v-model:page-size="query.pageSize"
+        :total="total"
+        @change="load"
+      />
     </div>
 
     <!-- 新建用户 -->
@@ -124,9 +120,14 @@
         <el-form-item :label="`${t('auth.email')} (${t('common.optional')})`">
           <el-input v-model="createForm.email" :placeholder="t('auth.emailPlaceholder')" />
         </el-form-item>
-        <el-form-item :label="t('auth.password')">
+        <el-form-item>
+          <template #label>
+            <span class="dsp-form-label">
+              <span>{{ t('auth.password') }}</span>
+              <PasswordChecklist :password="createForm.password" :user-name="createForm.userName" :email="createForm.email" />
+            </span>
+          </template>
           <el-input v-model="createForm.password" type="password" show-password autocomplete="new-password" />
-          <PasswordChecklist :password="createForm.password" :user-name="createForm.userName" :email="createForm.email" />
         </el-form-item>
         <el-form-item :label="t('users.role')">
           <el-radio-group v-model="createForm.role">
@@ -161,7 +162,21 @@
     <!-- 重置密码 -->
     <el-dialog v-model="resetVisible" :title="t('users.resetTitle')" width="480px">
       <div class="dsp-muted" style="margin-bottom: 12px">{{ editing?.userName }} · {{ t('users.resetHint') }}</div>
-      <el-input v-model="resetPassword" type="password" show-password autocomplete="new-password" :placeholder="t('common.optional')" />
+      <el-form label-position="top">
+        <el-form-item>
+          <template #label>
+            <span class="dsp-form-label">
+              <span>{{ t('auth.newPassword') }}</span>
+              <PasswordChecklist
+                :password="resetPassword"
+                :user-name="editing?.userName || ''"
+                :email="editing?.email || ''"
+              />
+            </span>
+          </template>
+          <el-input v-model="resetPassword" type="password" show-password autocomplete="new-password" :placeholder="t('common.optional')" />
+        </el-form-item>
+      </el-form>
       <el-alert
         v-if="generatedPassword"
         type="warning"
@@ -204,6 +219,7 @@ import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import PasswordChecklist from '../components/PasswordChecklist.vue'
+import DspPagination from '../components/DspPagination.vue'
 import { api, showError, unwrap } from '../api/client'
 import { envelopeHeaders, nonce, seal } from '../api/crypto'
 import { formatBytes, formatTime } from '../utils/format'
@@ -228,7 +244,7 @@ const router = useRouter()
 const rows = ref<UserRow[]>([])
 const total = ref(0)
 const loading = ref(false)
-const query = reactive({ page: 1, pageSize: 20, search: '', status: '', role: '' })
+const query = reactive({ page: 1, pageSize: 10, search: '', status: '', role: '' })
 
 const createVisible = ref(false)
 const creating = ref(false)

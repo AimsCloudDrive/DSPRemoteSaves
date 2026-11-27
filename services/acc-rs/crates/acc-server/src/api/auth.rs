@@ -10,7 +10,7 @@ use crate::crypto::open_values;
 use crate::error::{ok, AppError, AppResult, ErrorCode};
 use crate::i18n::{self, Lang};
 use crate::mail::{MailContent, MailJob};
-use crate::repo::{self, Profile, User};
+use crate::repo::{self, FaviconColors, Profile, User};
 use crate::state::AppState;
 use crate::util::{dt_ms, mask_email, normalize_email, now_ms, now_dt, validate_user_name};
 use crate::api::{user_agent, ClientIp};
@@ -19,7 +19,7 @@ use axum::response::IntoResponse;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use axum_extra::extract::cookie::{Cookie, CookieJar, SameSite};
-use mongodb::bson::doc;
+use mongodb::bson::{doc, Document};
 use secrecy::ExposeSecret;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -94,7 +94,6 @@ pub struct ChangePasswordReq {
 #[serde(rename_all = "camelCase")]
 pub struct ChangeEmailReq {
     pub email: String,
-    pub password: String,
     #[serde(default)]
     pub timestamp: Option<i64>,
     #[serde(default)]
@@ -107,10 +106,38 @@ pub struct ChangeEmailConfirmReq {
     pub code: String,
 }
 
+/// PATCH /auth/me：语言与用户级 favicon 配色均可选，便于单独更新其中一项。
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct LocaleReq {
-    pub locale: String,
+pub struct UpdateMeReq {
+    #[serde(default)]
+    pub locale: Option<String>,
+    #[serde(default)]
+    pub favicon_colors: Option<FaviconColors>,
+}
+
+fn is_hex_color(value: &str) -> bool {
+    let v = value.as_bytes();
+    v.len() == 7
+        && v[0] == b'#'
+        && v[1..]
+            .iter()
+            .all(|c| c.is_ascii_hexdigit())
+}
+
+fn validate_favicon_colors(input: &FaviconColors) -> Result<(), AppError> {
+    if input.svg.len() > 20_000 || !input.svg.contains("<svg") {
+        return Err(AppError::invalid("invalid favicon svg"));
+    }
+    if input.colors.len() > 32 {
+        return Err(AppError::invalid("too many favicon colors"));
+    }
+    for (name, color) in &input.colors {
+        if name.is_empty() || name.len() > 32 || !is_hex_color(color) {
+            return Err(AppError::invalid("invalid favicon color"));
+        }
+    }
+    Ok(())
 }
 
 pub fn profile_json(profile: &Profile) -> Value {
@@ -128,6 +155,7 @@ pub fn profile_json(profile: &Profile) -> Value {
         "locale": profile.locale,
         "createdAt": dt_ms(profile.created_at),
         "lastLoginAt": profile.last_login_at.map(dt_ms),
+        "faviconColors": profile.favicon_colors,
     })
 }
 
@@ -579,15 +607,38 @@ async fn me(
 async fn update_me(
     State(state): State<AppState>,
     CurrentUser(profile): CurrentUser,
-    Json(req): Json<LocaleReq>,
+    Json(req): Json<UpdateMeReq>,
 ) -> AppResult<impl IntoResponse> {
-    let locale = match req.locale.as_str() {
-        "zh-CN" | "en-US" => req.locale,
-        _ => return Err(AppError::invalid("unsupported locale")),
-    };
-    repo::update_user(&state.db, profile.id, doc! { "locale": &locale }).await?;
+    let mut update = doc! {};
+
+    if let Some(locale) = req.locale {
+        match locale.as_str() {
+            "zh-CN" | "en-US" => {
+                update.insert("locale", locale);
+            }
+            _ => return Err(AppError::invalid("unsupported locale")),
+        }
+    }
+
+    if let Some(favicon) = req.favicon_colors {
+        validate_favicon_colors(&favicon)?;
+        let mut colors = Document::new();
+        for (name, color) in &favicon.colors {
+            colors.insert(name.as_str(), color.as_str());
+        }
+        update.insert(
+            "faviconColors",
+            doc! { "svg": favicon.svg, "colors": colors },
+        );
+    }
+
+    if update.is_empty() {
+        return Err(AppError::invalid("nothing to update"));
+    }
+
+    repo::update_user(&state.db, profile.id, update).await?;
     state.invalidate_profile(profile.id).await;
-    Ok(ok(json!({ "locale": locale })))
+    Ok(ok(json!({})))
 }
 
 // ---------------------------------------------------------------------------
@@ -752,24 +803,7 @@ async fn change_email_request(
         return Err(AppError::new(ErrorCode::EmailTaken));
     }
 
-    let user = repo::find_user_by_id(&state.db, profile.id)
-        .await?
-        .ok_or_else(|| AppError::new(ErrorCode::Unauthorized))?;
-    let plain = crate::crypto::open_password(
-        &state,
-        &headers,
-        &req.password,
-        req.timestamp,
-        req.nonce.as_deref(),
-    )
-    .await?
-    .expose_secret()
-    .to_string();
-    if !password::verify_password(plain, user.password_hash.clone()).await {
-        return Err(bad_credentials());
-    }
-
-    // 记住待确认的新邮箱，确认时无需再传
+    // 已是登录态（CurrentUser），无需再校验密码；记住待确认的新邮箱，确认时无需再传
     state
         .cache
         .set_ex(

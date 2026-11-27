@@ -63,16 +63,12 @@
         </el-table-column>
       </el-table>
 
-      <div style="display: flex; justify-content: flex-end; margin-top: 14px">
-        <el-pagination
-          v-model:current-page="query.page"
-          v-model:page-size="query.pageSize"
-          :total="total"
-          :page-sizes="[20, 50, 100]"
-          layout="total, sizes, prev, pager, next"
-          @change="load"
-        />
-      </div>
+      <DspPagination
+        v-model:page="query.page"
+        v-model:page-size="query.pageSize"
+        :total="total"
+        @change="load"
+      />
     </div>
 
     <el-drawer v-model="detailVisible" :title="t('common.detail')" size="460px">
@@ -99,6 +95,7 @@ import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '../stores/auth'
 import { api, showError, unwrap } from '../api/client'
 import { formatTime, shortHash } from '../utils/format'
+import DspPagination from '../components/DspPagination.vue'
 
 interface Row {
   id: string
@@ -126,7 +123,7 @@ const detailVisible = computed({
   },
 })
 const range = ref<[Date, Date] | null>(null)
-const query = reactive({ page: 1, pageSize: 20, actor: '', action: '', result: '' })
+const query = reactive({ page: 1, pageSize: 10, actor: '', action: '', result: '' })
 
 const actions = [
   'auth.login',

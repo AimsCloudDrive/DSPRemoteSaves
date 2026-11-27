@@ -1,0 +1,51 @@
+# 内网服务器「仅后端」过渡部署：
+# 前端仍在改造，先让 Rust API 在 9998 就位；公网 9999 暂不切换。
+# 与完整 compose 使用不同的 project/container name，避免影响旧容器 dsp-saves-app。
+#
+# 使用：
+#   cd /opt/dsp-saves/app
+#   sudo docker compose -f docker-compose.server.lan.api.yml up -d --build
+#
+# 前端就绪后改用 docker-compose.server.lan.yml（app + web 双服务）。
+
+name: dsp-saves-api
+
+services:
+  app:
+    build:
+      context: ../acc-rs
+      dockerfile: Dockerfile
+    image: dsp-saves-api:2.1.0
+    container_name: dsp-saves-api
+    restart: unless-stopped
+    env_file:
+      - .env.server.lan
+    environment:
+      TZ: Asia/Shanghai
+    networks:
+      - panel
+    ports:
+      # 调试期绑定所有网卡，便于本地开发服务器直连；
+      # 前端就绪后切回完整 compose 的 127.0.0.1:9998:9998（由 Caddy 反代）
+      - "9998:9998"
+    volumes:
+      - /media/aims/data/DSPCoudSaves:/app/saves
+      - /opt/dsp-saves/data:/app/data
+      - /media/aims/data/dsp-backup:/app/backup
+      - ./config.server.lan.toml:/app/config.toml:ro
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9998/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
+
+networks:
+  panel:
+    external: true
+    name: 1panel-network

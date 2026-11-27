@@ -1,12 +1,16 @@
 <template>
   <div class="dsp-page">
-    <div class="dsp-page-header">
-      <h2 class="dsp-page-title">{{ t('profile.title') }}</h2>
-    </div>
-
+    <el-tabs v-model="activeTab" class="profile-tabs">
+      <el-tab-pane :label="t('profile.tabAccount')" name="account">
     <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 16px" class="profile-grid">
       <div class="dsp-card" style="padding: 20px">
-        <strong>{{ t('profile.account') }}</strong>
+        <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px">
+          <strong>{{ t('profile.account') }}</strong>
+          <div class="profile-current-favicon">
+            <img :src="currentFaviconUri" alt="current favicon" />
+            <span>{{ currentFaviconName }}</span>
+          </div>
+        </div>
         <el-descriptions :column="1" border style="margin-top: 14px">
           <el-descriptions-item :label="t('auth.username')">{{ user?.userName }}</el-descriptions-item>
           <el-descriptions-item :label="t('profile.role')">
@@ -51,9 +55,14 @@
             <el-form-item :label="t('auth.oldPassword')">
               <el-input v-model="pwd.old" type="password" show-password autocomplete="current-password" />
             </el-form-item>
-            <el-form-item :label="t('auth.newPassword')">
+            <el-form-item>
+              <template #label>
+                <span class="dsp-form-label">
+                  <span>{{ t('auth.newPassword') }}</span>
+                  <PasswordChecklist :password="pwd.next" :user-name="user?.userName" :email="user?.email || ''" />
+                </span>
+              </template>
               <el-input v-model="pwd.next" type="password" show-password autocomplete="new-password" />
-              <PasswordChecklist :password="pwd.next" :user-name="user?.userName" :email="user?.email || ''" />
             </el-form-item>
             <el-button type="primary" :loading="savingPwd" @click="changePassword">{{ t('common.save') }}</el-button>
           </el-form>
@@ -66,9 +75,6 @@
             <el-form-item :label="t('auth.newEmail')">
               <el-input v-model="emailForm.email" :placeholder="t('auth.emailPlaceholder')" />
             </el-form-item>
-            <el-form-item :label="t('auth.password')">
-              <el-input v-model="emailForm.password" type="password" show-password autocomplete="current-password" />
-            </el-form-item>
             <div style="display: flex; gap: 10px">
               <el-button :loading="sendingEmail" @click="requestEmailChange">{{ t('auth.sendCode') }}</el-button>
               <el-input v-model="emailForm.code" maxlength="6" :placeholder="t('auth.codePlaceholder')" style="width: 140px" />
@@ -78,6 +84,12 @@
         </div>
       </div>
     </div>
+      </el-tab-pane>
+
+      <el-tab-pane :label="t('profile.tabFavicon')" name="favicon">
+        <BrandIconEditor @saved="reloadFavicon" />
+      </el-tab-pane>
+    </el-tabs>
   </div>
 </template>
 
@@ -87,17 +99,39 @@ import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import PasswordChecklist from '../components/PasswordChecklist.vue'
+import BrandIconEditor from '../components/BrandIconEditor.vue'
 import { api, showError, unwrap } from '../api/client'
 import { envelopeHeaders, nonce, seal } from '../api/crypto'
 import { useAuthStore } from '../stores/auth'
 import { applyLocale, type Locale } from '../i18n'
 import { formatBytes, formatTime } from '../utils/format'
+import { DEFAULT_FAVICON, faviconDataUri, normalizeHex } from '../utils/favicon'
 
 const { t, locale } = useI18n()
 const router = useRouter()
 const auth = useAuthStore()
 
+const activeTab = ref('account')
+
 const user = computed(() => auth.user)
+/// 账号信息区展示的当前生效图标：只在保存成功 / 拉取资料后更新，不随编辑器实时改动。
+const currentFavicon = computed(() => {
+  const saved = user.value?.faviconColors
+  return saved?.svg ? saved : DEFAULT_FAVICON
+})
+const currentFaviconUri = computed(() => faviconDataUri(currentFavicon.value))
+const currentFaviconName = computed(() => {
+  const saved = user.value?.faviconColors
+  if (!saved?.svg) return t('profile.faviconDefaultName')
+  const primary = Object.values(saved.colors || {})[0]
+  return primary ? normalizeHex(primary) || t('profile.faviconCustomName') : t('profile.faviconCustomName')
+})
+
+/// 保存后由页面内重新拉取当前用户资料（同源标签页立即生效）。
+async function reloadFavicon() {
+  await auth.fetchMe()
+}
+
 const usagePercent = computed(() => {
   if (!user.value?.quotaBytes) return 0
   const used = user.value.usedBytes + (user.value.reservedBytes || 0)
@@ -105,7 +139,7 @@ const usagePercent = computed(() => {
 })
 
 const pwd = reactive({ old: '', next: '' })
-const emailForm = reactive({ email: '', password: '', code: '' })
+const emailForm = reactive({ email: '', code: '' })
 const savingPwd = ref(false)
 const sendingEmail = ref(false)
 const savingEmail = ref(false)
@@ -152,25 +186,14 @@ async function changePassword() {
 }
 
 async function requestEmailChange() {
-  if (!emailForm.email || !emailForm.password) {
+  if (!emailForm.email) {
     ElMessage.warning(t('common.required'))
     return
   }
   sendingEmail.value = true
   try {
-    const sealed = await seal([emailForm.password])
-    await unwrap(
-      api.post(
-        '/auth/email/change/request',
-        {
-          email: emailForm.email.trim(),
-          password: sealed.values[0],
-          timestamp: Date.now(),
-          nonce: nonce(),
-        },
-        { headers: envelopeHeaders(sealed) },
-      ),
-    )
+    // 登录态下无需再验证密码，直接发验证码到新邮箱
+    await unwrap(api.post('/auth/email/change/request', { email: emailForm.email.trim() }))
     ElMessage.success(t('profile.emailChangeSent'))
   } catch (error) {
     showError(error)
@@ -190,7 +213,6 @@ async function confirmEmailChange() {
     ElMessage.success(t('auth.changeEmailSuccess'))
     await auth.fetchMe()
     emailForm.code = ''
-    emailForm.password = ''
   } catch (error) {
     showError(error)
   } finally {
@@ -208,5 +230,20 @@ onMounted(() => {
   .profile-grid {
     grid-template-columns: 1fr !important;
   }
+}
+.profile-current-favicon {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+.profile-current-favicon img {
+  width: 28px;
+  height: 28px;
+  display: block;
+}
+.profile-tabs :deep(.el-tabs__content) {
+  padding-top: 12px;
 }
 </style>

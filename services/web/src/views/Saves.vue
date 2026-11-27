@@ -52,16 +52,12 @@
         </el-table-column>
       </el-table>
 
-      <div style="display: flex; justify-content: flex-end; margin-top: 14px">
-        <el-pagination
-          v-model:current-page="query.page"
-          v-model:page-size="query.pageSize"
-          :total="total"
-          :page-sizes="[10, 20, 50]"
-          layout="total, sizes, prev, pager, next"
-          @change="load"
-        />
-      </div>
+      <DspPagination
+        v-model:page="query.page"
+        v-model:page-size="query.pageSize"
+        :total="total"
+        @change="load"
+      />
     </div>
   </div>
 </template>
@@ -72,6 +68,7 @@ import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import { api, showError, unwrap } from '../api/client'
 import { formatBytes, formatTime } from '../utils/format'
+import DspPagination from '../components/DspPagination.vue'
 
 interface Row {
   id: string
@@ -88,7 +85,7 @@ const router = useRouter()
 const rows = ref<Row[]>([])
 const total = ref(0)
 const loading = ref(false)
-const query = reactive({ page: 1, pageSize: 20, userName: '', fileName: '' })
+const query = reactive({ page: 1, pageSize: 10, userName: '', fileName: '' })
 
 async function load() {
   loading.value = true

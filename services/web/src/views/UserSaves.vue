@@ -38,6 +38,13 @@
           </template>
         </el-table-column>
       </el-table>
+
+      <DspPagination
+        v-model:page="query.page"
+        v-model:page-size="query.pageSize"
+        :total="total"
+        @change="load"
+      />
     </div>
 
     <el-drawer v-model="drawerVisible" :title="`${t('saves.versions')} · ${currentFile?.fileName || ''}`" size="520px">
@@ -65,6 +72,14 @@
             {{ t('saves.rollback') }}
           </el-button>
         </div>
+
+        <DspPagination
+          v-if="versionsTotal > 0"
+          v-model:page="versionsQuery.page"
+          v-model:page-size="versionsQuery.pageSize"
+          :total="versionsTotal"
+          @change="loadVersions"
+        />
       </div>
     </el-drawer>
 
@@ -84,12 +99,13 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { api, showError, unwrap } from '../api/client'
 import { formatBytes, formatTime, shortHash } from '../utils/format'
+import DspPagination from '../components/DspPagination.vue'
 
 interface SaveRow {
   id: string
@@ -117,12 +133,19 @@ const userId = route.params.id as string
 
 const user = ref<{ userName: string; quotaBytes: number; usedBytes: number; reservedBytes: number } | null>(null)
 const files = ref<SaveRow[]>([])
+const total = ref(0)
 const loading = ref(false)
+
+// 存档列表分页：系统默认每页 10 条
+const query = reactive({ page: 1, pageSize: 10 })
 
 const drawerVisible = ref(false)
 const versionsLoading = ref(false)
 const versions = ref<Version[]>([])
 const currentFile = ref<SaveRow | null>(null)
+// 版本抽屉（二级存档管理）分页：同样默认每页 10 条
+const versionsQuery = reactive({ page: 1, pageSize: 10 })
+const versionsTotal = ref(0)
 
 const deleteVisible = ref(false)
 const deleteAll = ref(false)
@@ -138,11 +161,19 @@ function sourceLabel(source: string) {
 async function load() {
   loading.value = true
   try {
-    const data = await unwrap<{ user: typeof user.value; files: SaveRow[] }>(
-      api.get(`/admin/users/${userId}/saves`),
+    const data = await unwrap<{ user: typeof user.value; files: SaveRow[]; total?: number }>(
+      api.get(`/admin/users/${userId}/saves`, {
+        params: { page: query.page, pageSize: query.pageSize },
+      }),
     )
+    // 删除后当前页可能已空：回退到最后一页重拉，避免出现空页
+    if (!data.files?.length && (data.total ?? 0) > 0 && query.page > 1) {
+      query.page = Math.ceil((data.total ?? 0) / query.pageSize)
+      return load()
+    }
     user.value = data.user
     files.value = data.files
+    total.value = data.total ?? data.files.length
   } catch (error) {
     showError(error)
   } finally {
@@ -150,20 +181,34 @@ async function load() {
   }
 }
 
-async function openVersions(row: SaveRow) {
-  currentFile.value = row
-  drawerVisible.value = true
+async function loadVersions() {
+  if (!currentFile.value) return
   versionsLoading.value = true
   try {
-    const data = await unwrap<{ versions: Version[] }>(
-      api.get(`/admin/users/${userId}/saves/${encodeURIComponent(row.fileName)}/versions`),
+    const data = await unwrap<{ versions: Version[]; total?: number }>(
+      api.get(`/admin/users/${userId}/saves/${encodeURIComponent(currentFile.value.fileName)}/versions`, {
+        params: { page: versionsQuery.page, pageSize: versionsQuery.pageSize },
+      }),
     )
+    // 数据变化后页码可能越界：回退到最后一页重拉
+    if (!data.versions?.length && (data.total ?? 0) > 0 && versionsQuery.page > 1) {
+      versionsQuery.page = Math.ceil((data.total ?? 0) / versionsQuery.pageSize)
+      return loadVersions()
+    }
     versions.value = data.versions
+    versionsTotal.value = data.total ?? data.versions.length
   } catch (error) {
     showError(error)
   } finally {
     versionsLoading.value = false
   }
+}
+
+function openVersions(row: SaveRow) {
+  currentFile.value = row
+  versionsQuery.page = 1
+  drawerVisible.value = true
+  loadVersions()
 }
 
 async function rollback(version: Version) {

@@ -5,6 +5,7 @@
 
 use crate::util::{now_dt, now_ms};
 use futures_util::TryStreamExt;
+use std::collections::BTreeMap;
 use mongodb::bson::{doc, oid::ObjectId, DateTime, Document};
 use mongodb::options::{IndexOptions, InsertOneOptions};
 use mongodb::{Collection, Database, IndexModel};
@@ -50,6 +51,18 @@ pub struct User {
     pub updated_at: DateTime,
     #[serde(default)]
     pub last_login_at: Option<DateTime>,
+    /// 用户自定义 Favicon：SVG 模板 + 占位符配色，未设置时为 None（前端用默认星云紫）。
+    #[serde(default)]
+    pub favicon_colors: Option<FaviconColors>,
+}
+
+/// 用户级 Favicon 配置：SVG 源码（含 `${名称:#RRGGBB}` 占位符）与各占位符当前色值。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FaviconColors {
+    pub svg: String,
+    #[serde(default)]
+    pub colors: BTreeMap<String, String>,
 }
 
 fn default_locale() -> String {
@@ -230,6 +243,8 @@ pub struct Profile {
     pub created_at: DateTime,
     #[serde(default)]
     pub last_login_at: Option<DateTime>,
+    #[serde(default)]
+    pub favicon_colors: Option<FaviconColors>,
 }
 
 impl From<&User> for Profile {
@@ -248,6 +263,7 @@ impl From<&User> for Profile {
             locale: user.locale.clone(),
             created_at: user.created_at,
             last_login_at: user.last_login_at,
+            favicon_colors: user.favicon_colors.clone(),
         }
     }
 }
@@ -617,6 +633,7 @@ pub async fn create_user(db: &Database, new: NewUser<'_>) -> Result<User, mongod
         created_at: now,
         updated_at: now,
         last_login_at: None,
+        favicon_colors: None,
     };
     users(db).insert_one(&user).await?;
     Ok(user)
@@ -961,6 +978,43 @@ pub async fn list_saves(
     cursor.try_collect().await
 }
 
+/// 统计某用户的存档文件数（分页 total 用）。
+pub async fn count_saves(db: &Database, user_id: ObjectId) -> Result<u64, mongodb::error::Error> {
+    saves(db).count_documents(doc! { "userId": user_id }).await
+}
+
+/// 汇总某用户所有存档的当前文件大小（不含历史版本）。
+/// 分页时接口只返回当页数据，`totalBytes` 需要用聚合单独算，保证统计口径不变。
+pub async fn sum_saves_bytes(db: &Database, user_id: ObjectId) -> Result<i64, mongodb::error::Error> {
+    let mut cursor = saves(db)
+        .aggregate(vec![
+            doc! { "$match": { "userId": user_id } },
+            doc! { "$group": { "_id": "$userId", "totalBytes": { "$sum": "$sizeBytes" } } },
+        ])
+        .await?;
+    if let Some(first) = cursor.try_next().await? {
+        Ok(first.get("totalBytes").and_then(|b| b.as_i64()).unwrap_or(0))
+    } else {
+        Ok(0)
+    }
+}
+
+/// 分页列出某用户的存档（文件名升序，排序与 `list_saves` 一致）。
+pub async fn list_saves_paged(
+    db: &Database,
+    user_id: ObjectId,
+    skip: u64,
+    limit: i64,
+) -> Result<Vec<SaveDoc>, mongodb::error::Error> {
+    let cursor = saves(db)
+        .find(doc! { "userId": user_id })
+        .sort(doc! { "fileNameLower": 1 })
+        .skip(skip)
+        .limit(limit)
+        .await?;
+    cursor.try_collect().await
+}
+
 pub async fn find_save(
     db: &Database,
     user_id: ObjectId,
@@ -1058,6 +1112,27 @@ pub async fn list_versions(
     let cursor = versions(db)
         .find(doc! { "saveId": save_id })
         .sort(doc! { "seq": -1 })
+        .limit(limit)
+        .await?;
+    cursor.try_collect().await
+}
+
+/// 统计某存档的版本总数（分页 total 用）。
+pub async fn count_versions(db: &Database, save_id: ObjectId) -> Result<u64, mongodb::error::Error> {
+    versions(db).count_documents(doc! { "saveId": save_id }).await
+}
+
+/// 分页列出某存档的版本（seq 降序，排序与 `list_versions` 一致）。
+pub async fn list_versions_paged(
+    db: &Database,
+    save_id: ObjectId,
+    skip: u64,
+    limit: i64,
+) -> Result<Vec<SaveVersion>, mongodb::error::Error> {
+    let cursor = versions(db)
+        .find(doc! { "saveId": save_id })
+        .sort(doc! { "seq": -1 })
+        .skip(skip)
         .limit(limit)
         .await?;
     cursor.try_collect().await

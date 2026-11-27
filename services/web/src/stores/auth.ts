@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import axios from 'axios'
 import { api, apiBase } from '../api/client'
 import { envelopeHeaders, nonce, seal } from '../api/crypto'
+import { applyFavicon, type FaviconColors } from '../utils/favicon'
 
 export interface CurrentUser {
   id: string
@@ -17,6 +18,7 @@ export interface CurrentUser {
   locale: string
   createdAt: number
   lastLoginAt?: number | null
+  faviconColors?: FaviconColors | null
 }
 
 const TOKEN_KEY = 'dsp.token'
@@ -58,6 +60,8 @@ export const useAuthStore = defineStore('auth', {
       this.token = payload.token
       this.user = payload.user
       this.persist()
+      // 登录 / 刷新后立即换成该用户的图标方案；未设置则用默认星云紫。
+      applyFavicon(this.user?.faviconColors)
     },
     /// 统一登录入口：/admin/auth/login 不再从前端调用，是否管理员只看返回的 role。
     async login(userName: string, password: string) {
@@ -134,6 +138,8 @@ export const useAuthStore = defineStore('auth', {
         if (response.data.code === 0) {
           this.user = response.data.payload as CurrentUser
           this.persist()
+          // 保存配色后调用 fetchMe 会同步刷新当前标签页的图标。
+          applyFavicon(this.user.faviconColors)
           return this.user
         }
       } catch {
@@ -148,6 +154,19 @@ export const useAuthStore = defineStore('auth', {
         this.persist()
       }
     },
+    /// 保存用户级 favicon 配置；成功后回写本地资料并立即替换当前标签页图标。
+    async setFaviconColors(config: FaviconColors) {
+      await api.patch('/auth/me', { faviconColors: config })
+      if (this.user) {
+        this.user.faviconColors = config
+        this.persist()
+      }
+      applyFavicon(config)
+    },
+    /// 应用启动时按本地资料恢复图标（登录页/任意页面刷新均生效）。
+    restoreFavicon() {
+      applyFavicon(this.user?.faviconColors)
+    },
     async logout() {
       try {
         await api.post('/auth/logout', {})
@@ -160,6 +179,7 @@ export const useAuthStore = defineStore('auth', {
       this.token = ''
       this.user = null
       this.persist()
+      applyFavicon(null)
     },
   },
 })

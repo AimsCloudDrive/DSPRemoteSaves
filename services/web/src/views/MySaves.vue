@@ -44,6 +44,13 @@
           </template>
         </el-table-column>
       </el-table>
+
+      <DspPagination
+        v-model:page="query.page"
+        v-model:page-size="query.pageSize"
+        :total="data?.total ?? 0"
+        @change="load"
+      />
     </div>
 
     <el-drawer v-model="drawerVisible" :title="`${t('saves.versions')} · ${currentFile?.fileName || ''}`" size="520px">
@@ -70,6 +77,14 @@
             </el-button>
           </div>
         </div>
+
+        <DspPagination
+          v-if="versionsTotal > 0"
+          v-model:page="versionsQuery.page"
+          v-model:page-size="versionsQuery.pageSize"
+          :total="versionsTotal"
+          @change="loadVersions"
+        />
       </div>
     </el-drawer>
 
@@ -89,12 +104,13 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { api, apiBase, showError, unwrap } from '../api/client'
 import { useAuthStore } from '../stores/auth'
 import { formatBytes, formatTime, shortHash } from '../utils/format'
+import DspPagination from '../components/DspPagination.vue'
 
 interface SaveRow {
   id: string
@@ -108,6 +124,7 @@ interface SaveRow {
 
 interface SaveList {
   files: SaveRow[]
+  total?: number
   totalBytes: number
   quotaBytes: number
   usedBytes: number
@@ -134,10 +151,16 @@ const uploading = ref(false)
 const progress = ref(0)
 const fileInput = ref<HTMLInputElement | null>(null)
 
+// 存档列表分页：系统默认每页 10 条
+const query = reactive({ page: 1, pageSize: 10 })
+
 const drawerVisible = ref(false)
 const versionsLoading = ref(false)
 const versions = ref<Version[]>([])
 const currentFile = ref<SaveRow | null>(null)
+// 版本抽屉（二级存档管理）分页：同样默认每页 10 条
+const versionsQuery = reactive({ page: 1, pageSize: 10 })
+const versionsTotal = ref(0)
 
 const deleteVisible = ref(false)
 const deleteAll = ref(false)
@@ -154,9 +177,16 @@ async function load() {
   loading.value = true
   try {
     const [saves, stats] = await Promise.all([
-      unwrap<SaveList>(api.get('/user/saves')),
+      unwrap<SaveList>(
+        api.get('/user/saves', { params: { page: query.page, pageSize: query.pageSize } }),
+      ),
       unwrap<{ maxFileSize?: number }>(api.get('/user/stats')),
     ])
+    // 删除后当前页可能已空：回退到最后一页重拉，避免出现空页
+    if (!saves.files?.length && (saves.total ?? 0) > 0 && query.page > 1) {
+      query.page = Math.ceil((saves.total ?? 0) / query.pageSize)
+      return load()
+    }
     data.value = saves
     if (stats?.maxFileSize && stats.maxFileSize > 0) maxFileSize.value = stats.maxFileSize
   } catch (error) {
@@ -227,20 +257,34 @@ async function downloadCurrent(row: SaveRow) {
   }
 }
 
-async function openVersions(row: SaveRow) {
-  currentFile.value = row
-  drawerVisible.value = true
+async function loadVersions() {
+  if (!currentFile.value) return
   versionsLoading.value = true
   try {
-    const result = await unwrap<{ versions: Version[] }>(
-      api.get(`/user/saves/${encodeURIComponent(row.fileName)}/versions`),
+    const result = await unwrap<{ versions: Version[]; total?: number }>(
+      api.get(`/user/saves/${encodeURIComponent(currentFile.value.fileName)}/versions`, {
+        params: { page: versionsQuery.page, pageSize: versionsQuery.pageSize },
+      }),
     )
+    // 数据变化后页码可能越界：回退到最后一页重拉
+    if (!result.versions?.length && (result.total ?? 0) > 0 && versionsQuery.page > 1) {
+      versionsQuery.page = Math.ceil((result.total ?? 0) / versionsQuery.pageSize)
+      return loadVersions()
+    }
     versions.value = result.versions
+    versionsTotal.value = result.total ?? result.versions.length
   } catch (error) {
     showError(error)
   } finally {
     versionsLoading.value = false
   }
+}
+
+function openVersions(row: SaveRow) {
+  currentFile.value = row
+  versionsQuery.page = 1
+  drawerVisible.value = true
+  loadVersions()
 }
 
 async function downloadVersion(version: Version) {

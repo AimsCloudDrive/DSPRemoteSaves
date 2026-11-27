@@ -43,8 +43,32 @@ impl Pagination {
         (self.page.unwrap_or(1).max(1) - 1) * self.limit()
     }
 
+    /// 系统默认每页 10 条，上限 200，防止恶意 pageSize 拖垮列表接口。
     pub fn limit(&self) -> u64 {
-        self.page_size.unwrap_or(20).clamp(1, 200)
+        self.page_size.unwrap_or(10).clamp(1, 200)
+    }
+}
+
+/// 分页查询参数（camelCase：page / pageSize）。
+/// 任一参数出现即启用分页；都不传时接口保持旧的“全量列表”语义（兼容旧客户端与联调脚本）。
+#[derive(Debug, Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PageQuery {
+    pub page: Option<u64>,
+    pub page_size: Option<u64>,
+}
+
+impl PageQuery {
+    pub fn pagination(&self) -> Pagination {
+        Pagination {
+            page: self.page,
+            page_size: self.page_size,
+        }
+    }
+
+    /// 是否显式传入了分页参数：用于区分“全量列表”（可缓存）与“分页列表”两种响应模式。
+    pub fn paged(&self) -> bool {
+        self.page.is_some() || self.page_size.is_some()
     }
 }
 

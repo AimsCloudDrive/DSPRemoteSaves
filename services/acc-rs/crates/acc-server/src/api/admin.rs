@@ -8,7 +8,7 @@ use crate::api::auth::{
     admin_clear_cookie, admin_cookie, admin_origin_allowed, issue_tokens, profile_json,
     rotate_refresh, user_json,
 };
-use crate::api::{user_agent, ClientIp, Pagination};
+use crate::api::{user_agent, ClientIp, PageQuery, Pagination};
 use crate::auth::password::{self, Argon2Params};
 use crate::auth::token::AUD_ADMIN;
 use crate::auth::AdminUser;
@@ -603,12 +603,24 @@ async fn user_saves(
     State(state): State<AppState>,
     AdminUser(_admin): AdminUser,
     Path(id): Path<String>,
+    Query(page): Query<PageQuery>,
 ) -> AppResult<impl IntoResponse> {
     let user_id = parse_id(&id)?;
     let user = repo::find_user_by_id(&state.db, user_id)
         .await?
         .ok_or_else(|| AppError::new(ErrorCode::NotFound))?;
-    let saves = repo::list_saves(&state.db, user_id).await?;
+    let paging = page.pagination();
+    let (saves, total) = if page.paged() {
+        let total = repo::count_saves(&state.db, user_id).await?;
+        let saves =
+            repo::list_saves_paged(&state.db, user_id, paging.skip(), paging.limit() as i64)
+                .await?;
+        (saves, total)
+    } else {
+        let saves = repo::list_saves(&state.db, user_id).await?;
+        let total = saves.len() as u64;
+        (saves, total)
+    };
     Ok(ok(json!({
         "user": user_json(&user),
         "files": saves.iter().map(|s| json!({
@@ -620,6 +632,9 @@ async fn user_saves(
             "currentSeq": s.current_seq,
             "updatedAt": dt_ms(s.updated_at),
         })).collect::<Vec<_>>(),
+        "total": total,
+        "page": paging.page.unwrap_or(1).max(1),
+        "pageSize": paging.limit(),
     })))
 }
 
@@ -627,13 +642,21 @@ async fn user_save_versions(
     State(state): State<AppState>,
     AdminUser(_admin): AdminUser,
     Path((id, name)): Path<(String, String)>,
+    Query(page): Query<PageQuery>,
 ) -> AppResult<impl IntoResponse> {
     let user_id = parse_id(&id)?;
     let file_name = Storage::validate_file_name(&name)?;
     let save = repo::find_save(&state.db, user_id, &file_name)
         .await?
         .ok_or_else(|| AppError::new(ErrorCode::FileNotFound))?;
-    let versions = repo::list_versions(&state.db, save.id, 1000).await?;
+    let paging = page.pagination();
+    let total = repo::count_versions(&state.db, save.id).await?;
+    let versions = if page.paged() {
+        repo::list_versions_paged(&state.db, save.id, paging.skip(), paging.limit() as i64).await?
+    } else {
+        // 旧语义：不传分页参数时最多返回 1000 条，保持兼容
+        repo::list_versions(&state.db, save.id, 1000).await?
+    };
     Ok(ok(json!({
         "fileName": save.file_name,
         "currentSeq": save.current_seq,
@@ -646,6 +669,9 @@ async fn user_save_versions(
             "source": v.source,
             "current": Some(v.id) == save.current_version_id,
         })).collect::<Vec<_>>(),
+        "total": total,
+        "page": paging.page.unwrap_or(1).max(1),
+        "pageSize": paging.limit(),
     })))
 }
 
