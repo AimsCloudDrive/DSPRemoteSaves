@@ -28,9 +28,14 @@
       </div>
 
       <el-table v-loading="loading" :data="rows" stripe :empty-text="t('common.empty')">
-        <el-table-column prop="userName" :label="t('saves.owner')" width="160">
+        <el-table-column prop="userName" :label="t('saves.owner')" min-width="200">
           <template #default="{ row }">
             <el-link type="primary" @click="router.push(`/users/${row.userId}/saves`)">{{ row.userName }}</el-link>
+            <div
+              v-if="row.email"
+              class="dsp-muted save-owner-email"
+              :title="row.email"
+            >{{ row.email }}</div>
           </template>
         </el-table-column>
         <el-table-column prop="fileName" :label="t('saves.fileName')" min-width="240" />
@@ -74,6 +79,7 @@ interface Row {
   id: string
   userId: string
   userName: string
+  email?: string | null
   fileName: string
   sizeBytes: number
   mtimeMs: number
@@ -116,3 +122,14 @@ function reload() {
 
 onMounted(load)
 </script>
+
+<style scoped>
+.save-owner-email {
+  margin-top: 2px;
+  font-size: 12px;
+  line-height: 1.4;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+</style>

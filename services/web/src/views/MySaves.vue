@@ -8,21 +8,68 @@
           · {{ t('users.reserved') }} {{ formatBytes(data?.reservedBytes) }}
         </div>
       </div>
-      <div style="display: flex; gap: 8px">
+      <div style="display: flex; align-items: center; gap: 8px">
         <el-button :loading="loading" @click="load">{{ t('common.refresh') }}</el-button>
-        <el-button type="primary" :loading="uploading" @click="pickFile">{{ t('saves.upload') }}</el-button>
+        <el-popover
+          v-model:visible="queueVisible"
+          placement="bottom-end"
+          :width="340"
+          trigger="click"
+          popper-class="upload-queue-popper"
+        >
+          <template #reference>
+            <button type="button" class="upload-queue-trigger" :title="t('saves.uploadQueue')">
+              <el-icon :size="17"><UploadFilled /></el-icon>
+              <span v-if="activeCount" class="upload-queue-badge">{{ activeCount }}</span>
+            </button>
+          </template>
+          <div class="upload-queue">
+            <div class="upload-queue-header">
+              <strong>{{ t('saves.uploadQueue') }}</strong>
+              <span class="dsp-muted">{{ t('saves.uploadQueueSummary', { active: activeCount, done: doneCount }) }}</span>
+            </div>
+            <div v-if="!tasks.length" class="upload-queue-empty">{{ t('saves.uploadQueueEmpty') }}</div>
+            <div v-else class="upload-queue-list">
+              <div v-for="task in tasks" :key="task.id" class="upload-queue-item">
+                <div class="upload-queue-line">
+                  <span class="upload-queue-name" :title="task.fileName">{{ task.fileName }}</span>
+                  <span class="upload-queue-pct">{{ task.progress }}%</span>
+                </div>
+                <el-progress
+                  :percentage="task.progress"
+                  :stroke-width="5"
+                  :show-text="false"
+                  :status="progressStatus(task)"
+                />
+                <div class="upload-queue-meta">
+                  {{ statusLabel(task) }} · {{ formatBytes(task.size) }}
+                </div>
+              </div>
+            </div>
+            <div v-if="doneCount" class="upload-queue-footer">
+              <el-button text size="small" @click="uploads.clearFinished()">{{ t('saves.uploadQueueClear') }}</el-button>
+            </div>
+          </div>
+        </el-popover>
+        <el-button type="primary" @click="pickFile">{{ t('saves.upload') }}</el-button>
       </div>
     </div>
 
     <el-alert
-      v-if="uploading"
+      v-if="activeCount"
       type="info"
       :closable="false"
       show-icon
-      :title="t('saves.uploadProgress', { n: progress })"
+      :title="t('saves.uploadBatchProgress', { active: activeCount, done: doneCount, total: tasks.length })"
       style="margin-bottom: 14px"
     />
-    <el-alert v-else type="info" :closable="false" :title="t('saves.uploadHint', { size: formatBytes(maxFileSize) })" style="margin-bottom: 14px" />
+    <el-alert
+      v-else
+      type="info"
+      :closable="false"
+      :title="t('saves.uploadHint', { size: formatBytes(maxFileSize) })"
+      style="margin-bottom: 14px"
+    />
 
     <div class="dsp-card" style="padding: 16px">
       <el-table v-loading="loading" :data="data?.files || []" stripe :empty-text="t('saves.emptyMine')">
@@ -99,16 +146,17 @@
       </template>
     </el-dialog>
 
-    <input ref="fileInput" type="file" style="display: none" @change="onFilePicked" />
+    <input ref="fileInput" type="file" multiple style="display: none" @change="onFilePicked" />
   </div>
 </template>
 
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { UploadFilled } from '@element-plus/icons-vue'
 import { api, apiBase, showError, unwrap } from '../api/client'
-import { useAuthStore } from '../stores/auth'
+import { useUploadStore, type UploadTask } from '../stores/uploads'
 import { formatBytes, formatTime, shortHash } from '../utils/format'
 import DspPagination from '../components/DspPagination.vue'
 
@@ -142,14 +190,18 @@ interface Version {
 }
 
 const { t } = useI18n()
-const auth = useAuthStore()
+const uploads = useUploadStore()
 const data = ref<SaveList | null>(null)
 // 单文件上限由管理端配置，这里从服务端读取后在提示里展示（不再写死 2GB）
 const maxFileSize = ref(2 * 1024 ** 3)
 const loading = ref(false)
-const uploading = ref(false)
-const progress = ref(0)
 const fileInput = ref<HTMLInputElement | null>(null)
+
+// 上传队列存在全局 store（仅内存）：切到其他菜单后上传继续，切回来仍能看到进度。
+const tasks = computed(() => uploads.tasks)
+const activeCount = computed(() => uploads.activeCount)
+const doneCount = computed(() => uploads.doneCount)
+const queueVisible = ref(false)
 
 // 存档列表分页：系统默认每页 10 条
 const query = reactive({ page: 1, pageSize: 10 })
@@ -200,39 +252,37 @@ function pickFile() {
   fileInput.value?.click()
 }
 
-async function onFilePicked(event: Event) {
+function onFilePicked(event: Event) {
   const input = event.target as HTMLInputElement
-  const file = input.files?.[0]
+  const files = Array.from(input.files || [])
   input.value = ''
-  if (!file) return
-  if (maxFileSize.value > 0 && file.size > maxFileSize.value) {
+  if (!files.length) return
+  const skipped = uploads.enqueue(files, maxFileSize.value)
+  if (skipped) {
     ElMessage.error(
-      t('saves.tooLarge', { actual: formatBytes(file.size), size: formatBytes(maxFileSize.value) }),
+      t('saves.tooLargeBatch', { n: skipped, size: formatBytes(maxFileSize.value) }),
     )
-    return
-  }
-  uploading.value = true
-  progress.value = 0
-  try {
-    await api.put(`/user/saves/${encodeURIComponent(file.name)}`, file, {
-      headers: {
-        'Content-Type': 'application/octet-stream',
-        Authorization: `Bearer ${auth.token}`,
-      },
-      timeout: 0,
-      onUploadProgress: (event) => {
-        if (event.total) progress.value = Math.round((event.loaded / event.total) * 100)
-      },
-    })
-    ElMessage.success(t('saves.uploadSuccess'))
-    load()
-  } catch (error) {
-    showError(error)
-  } finally {
-    uploading.value = false
-    progress.value = 0
   }
 }
+
+function progressStatus(task: UploadTask): 'success' | 'exception' | undefined {
+  if (task.status === 'success') return 'success'
+  if (task.status === 'error') return 'exception'
+  return undefined
+}
+
+function statusLabel(task: UploadTask) {
+  if (task.status === 'pending') return t('saves.uploadQueuePending')
+  if (task.status === 'uploading') return t('saves.uploadQueueUploading')
+  if (task.status === 'success') return t('saves.uploadQueueSuccess')
+  return t('saves.uploadQueueFailed')
+}
+
+// 页面停留期间，某批上传完成时刷新列表；页面切走时 watch 会停止，回来由 onMounted 拉取。
+watch(
+  () => uploads.reloadTick,
+  () => void load(),
+)
 
 async function downloadBlob(url: string, filename: string) {
   const response = await api.get(url, { responseType: 'blob' })
@@ -354,3 +404,95 @@ onMounted(load)
 // apiBase 仅用于类型完整，实际请求走 axios 实例
 void apiBase
 </script>
+
+<style scoped>
+.upload-queue-trigger {
+  position: relative;
+  width: 32px;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid var(--el-border-color);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--el-color-primary);
+  cursor: pointer;
+}
+.upload-queue-trigger:hover {
+  border-color: var(--el-color-primary);
+  background: var(--el-color-primary-light-9);
+}
+.upload-queue-badge {
+  position: absolute;
+  top: -7px;
+  right: -8px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  border-radius: 9px;
+  background: var(--dsp-brand);
+  color: #fff;
+  font-size: 11px;
+  line-height: 18px;
+  text-align: center;
+  font-weight: 600;
+  box-shadow: 0 0 0 2px #fff;
+}
+.upload-queue-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+  margin-bottom: 8px;
+}
+.upload-queue-header span {
+  font-size: 12px;
+}
+.upload-queue-empty {
+  padding: 20px 0;
+  text-align: center;
+  font-size: 12px;
+  color: var(--dsp-muted);
+}
+.upload-queue-list {
+  max-height: 320px;
+  overflow-y: auto;
+}
+.upload-queue-item {
+  padding: 8px 0;
+  border-top: 1px solid var(--el-border-color-lighter);
+}
+.upload-queue-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 5px;
+  font-size: 12px;
+}
+.upload-queue-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.upload-queue-pct {
+  color: var(--dsp-muted);
+  font-variant-numeric: tabular-nums;
+}
+.upload-queue-meta {
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--dsp-muted);
+}
+.upload-queue-footer {
+  display: flex;
+  justify-content: flex-end;
+  border-top: 1px solid var(--el-border-color-lighter);
+  padding-top: 4px;
+}
+</style>

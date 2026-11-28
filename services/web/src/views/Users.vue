@@ -136,7 +136,7 @@
           </el-radio-group>
         </el-form-item>
         <el-form-item :label="`${t('users.quota')} (GB)`">
-          <el-input-number v-model="createForm.quotaGb" :min="0.1" :step="0.5" :precision="1" />
+          <el-input-number v-model="createForm.quotaGb" :min="0.1" :step="0.5" :precision="2" />
         </el-form-item>
       </el-form>
       <template #footer>
@@ -249,6 +249,8 @@ const query = reactive({ page: 1, pageSize: 10, search: '', status: '', role: ''
 const createVisible = ref(false)
 const creating = ref(false)
 const createForm = reactive({ userName: '', email: '', password: '', role: 'user', quotaGb: 1 })
+// 新建用户时的配额默认值：取自系统设置，后端仍有兜底默认值
+const defaultQuotaGb = ref(1)
 
 const quotaVisible = ref(false)
 const quotaGb = ref(1)
@@ -294,13 +296,28 @@ function reload() {
   load()
 }
 
-function openCreate() {
+/// 读取系统设置里的“新账号默认配额”，打开新建弹窗时同步一次，确保前端默认值与后端一致。
+async function loadDefaultQuota() {
+  try {
+    const settings = await unwrap<{ defaultQuotaBytes: number }>(api.get('/admin/settings'))
+    if (settings.defaultQuotaBytes > 0) {
+      defaultQuotaGb.value = Number((settings.defaultQuotaBytes / 1024 ** 3).toFixed(2))
+    }
+  } catch (error) {
+    // 拉取失败时保留上一次的默认值，不阻塞建号
+    showError(error)
+  }
+}
+
+async function openCreate() {
   createForm.userName = ''
   createForm.email = ''
   createForm.password = ''
   createForm.role = 'user'
-  createForm.quotaGb = 1
+  createForm.quotaGb = defaultQuotaGb.value
   createVisible.value = true
+  await loadDefaultQuota()
+  if (createVisible.value) createForm.quotaGb = defaultQuotaGb.value
 }
 
 async function submitCreate() {

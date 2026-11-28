@@ -803,6 +803,7 @@ async fn search_saves(
             "id": save.id.to_hex(),
             "userId": user.id.to_hex(),
             "userName": user.user_name,
+            "email": user.email,
             "fileName": save.file_name,
             "sizeBytes": save.size_bytes,
             "mtimeMs": save.mtime_ms,

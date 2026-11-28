@@ -54,6 +54,9 @@ pub struct User {
     /// 用户自定义 Favicon：SVG 模板 + 占位符配色，未设置时为 None（前端用默认星云紫）。
     #[serde(default)]
     pub favicon_colors: Option<FaviconColors>,
+    /// 用户头像：前端裁剪成圆形后的 PNG data URL，未设置时为 None（前端回退到首字母）。
+    #[serde(default)]
+    pub avatar: Option<String>,
 }
 
 /// 用户级 Favicon 配置：SVG 源码（含 `${名称:#RRGGBB}` 占位符）与各占位符当前色值。
@@ -245,6 +248,9 @@ pub struct Profile {
     pub last_login_at: Option<DateTime>,
     #[serde(default)]
     pub favicon_colors: Option<FaviconColors>,
+    /// 兼容旧缓存：历史 Profile 没有 avatar 字段时按 None 处理。
+    #[serde(default)]
+    pub avatar: Option<String>,
 }
 
 impl From<&User> for Profile {
@@ -264,6 +270,7 @@ impl From<&User> for Profile {
             created_at: user.created_at,
             last_login_at: user.last_login_at,
             favicon_colors: user.favicon_colors.clone(),
+            avatar: user.avatar.clone(),
         }
     }
 }
@@ -634,6 +641,7 @@ pub async fn create_user(db: &Database, new: NewUser<'_>) -> Result<User, mongod
         updated_at: now,
         last_login_at: None,
         favicon_colors: None,
+        avatar: None,
     };
     users(db).insert_one(&user).await?;
     Ok(user)

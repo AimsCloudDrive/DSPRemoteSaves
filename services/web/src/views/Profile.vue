@@ -4,6 +4,25 @@
       <el-tab-pane :label="t('profile.tabAccount')" name="account">
     <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 16px" class="profile-grid">
       <div class="dsp-card" style="padding: 20px">
+        <div class="profile-avatar-row">
+          <div class="profile-avatar-preview">
+            <img v-if="user?.avatar" :src="user.avatar" :alt="t('profile.avatarTitle')" />
+            <el-avatar v-else :size="64">{{ initial }}</el-avatar>
+          </div>
+          <div>
+            <strong>{{ t('profile.avatarTitle') }}</strong>
+            <div class="dsp-muted" style="font-size: 12px; margin: 4px 0 8px">
+              {{ t('profile.avatarHint') }}
+            </div>
+            <div style="display: flex; gap: 8px">
+              <el-button size="small" @click="avatarEditorVisible = true">{{ t('profile.avatarChange') }}</el-button>
+              <el-button v-if="user?.avatar" size="small" text type="danger" @click="removeAvatar">
+                {{ t('profile.avatarRemove') }}
+              </el-button>
+            </div>
+          </div>
+        </div>
+        <el-divider style="margin: 16px 0" />
         <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px">
           <strong>{{ t('profile.account') }}</strong>
           <div class="profile-current-favicon">
@@ -90,6 +109,7 @@
         <BrandIconEditor @saved="reloadFavicon" />
       </el-tab-pane>
     </el-tabs>
+    <AvatarEditor v-model="avatarEditorVisible" @saved="reloadFavicon" />
   </div>
 </template>
 
@@ -97,9 +117,10 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import PasswordChecklist from '../components/PasswordChecklist.vue'
 import BrandIconEditor from '../components/BrandIconEditor.vue'
+import AvatarEditor from '../components/AvatarEditor.vue'
 import { api, showError, unwrap } from '../api/client'
 import { envelopeHeaders, nonce, seal } from '../api/crypto'
 import { useAuthStore } from '../stores/auth'
@@ -112,8 +133,10 @@ const router = useRouter()
 const auth = useAuthStore()
 
 const activeTab = ref('account')
+const avatarEditorVisible = ref(false)
 
 const user = computed(() => auth.user)
+const initial = computed(() => (auth.user?.userName || '?').slice(0, 1).toUpperCase())
 /// 账号信息区展示的当前生效图标：只在保存成功 / 拉取资料后更新，不随编辑器实时改动。
 const currentFavicon = computed(() => {
   const saved = user.value?.faviconColors
@@ -130,6 +153,23 @@ const currentFaviconName = computed(() => {
 /// 保存后由页面内重新拉取当前用户资料（同源标签页立即生效）。
 async function reloadFavicon() {
   await auth.fetchMe()
+}
+
+async function removeAvatar() {
+  try {
+    await ElMessageBox.confirm(t('profile.avatarRemoveConfirm'), t('profile.avatarRemove'), {
+      type: 'warning',
+    })
+  } catch {
+    return
+  }
+  try {
+    await auth.setAvatar(null)
+    ElMessage.success(t('profile.avatarRemoved'))
+    await auth.fetchMe()
+  } catch {
+    // 拦截器已展示错误
+  }
 }
 
 const usagePercent = computed(() => {
@@ -230,6 +270,26 @@ onMounted(() => {
   .profile-grid {
     grid-template-columns: 1fr !important;
   }
+}
+.profile-avatar-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.profile-avatar-preview {
+  width: 64px;
+  height: 64px;
+  flex: none;
+  border-radius: 50%;
+  overflow: hidden;
+  background: var(--dsp-bg);
+  box-shadow: 0 0 0 1px var(--el-border-color);
+}
+.profile-avatar-preview img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: cover;
 }
 .profile-current-favicon {
   display: flex;

@@ -57,7 +57,7 @@
 
           <el-dropdown trigger="click" @command="onUserCommand">
             <span class="dsp-header-user" style="cursor: pointer; display: flex; align-items: center; gap: 8px">
-              <el-avatar :size="28">{{ initial }}</el-avatar>
+              <el-avatar :size="28" :src="auth.user?.avatar || undefined">{{ initial }}</el-avatar>
               <span>{{ auth.user?.userName }}</span>
             </span>
             <template #dropdown>

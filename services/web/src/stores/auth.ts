@@ -19,6 +19,8 @@ export interface CurrentUser {
   createdAt: number
   lastLoginAt?: number | null
   faviconColors?: FaviconColors | null
+  /// 圆形头像的 PNG data URL；为空表示用户未设置头像。
+  avatar?: string | null
 }
 
 const TOKEN_KEY = 'dsp.token'
@@ -162,6 +164,14 @@ export const useAuthStore = defineStore('auth', {
         this.persist()
       }
       applyFavicon(config)
+    },
+    /// 保存圆形头像 data URL；传 null 时通知后端清空头像。
+    async setAvatar(avatar: string | null) {
+      await api.patch('/auth/me', { avatar: avatar ?? '' })
+      if (this.user) {
+        this.user.avatar = avatar
+        this.persist()
+      }
     },
     /// 应用启动时按本地资料恢复图标（登录页/任意页面刷新均生效）。
     restoreFavicon() {

@@ -19,7 +19,8 @@ use axum::response::IntoResponse;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use axum_extra::extract::cookie::{Cookie, CookieJar, SameSite};
-use mongodb::bson::{doc, Document};
+use base64::Engine;
+use mongodb::bson::{doc, Bson, Document};
 use secrecy::ExposeSecret;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -106,7 +107,7 @@ pub struct ChangeEmailConfirmReq {
     pub code: String,
 }
 
-/// PATCH /auth/me：语言与用户级 favicon 配色均可选，便于单独更新其中一项。
+/// PATCH /auth/me：语言、用户级 favicon 配色与头像均可选，便于单独更新其中一项。
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateMeReq {
@@ -114,6 +115,9 @@ pub struct UpdateMeReq {
     pub locale: Option<String>,
     #[serde(default)]
     pub favicon_colors: Option<FaviconColors>,
+    /// PNG/JPEG/WebP 的 data URL；传空字符串表示移除头像。
+    #[serde(default)]
+    pub avatar: Option<String>,
 }
 
 fn is_hex_color(value: &str) -> bool {
@@ -140,6 +144,26 @@ fn validate_favicon_colors(input: &FaviconColors) -> Result<(), AppError> {
     Ok(())
 }
 
+/// 头像由前端裁剪成圆形后以 data URL 提交；限制体积，避免撑大用户文档与鉴权缓存。
+fn validate_avatar(avatar: &str) -> Result<(), AppError> {
+    // 约 512 KB 二进制（base64 膨胀后约 700K 字符）
+    if avatar.len() > 700_000 {
+        return Err(AppError::invalid("avatar too large"));
+    }
+    let payload = avatar
+        .strip_prefix("data:image/png;base64,")
+        .or_else(|| avatar.strip_prefix("data:image/jpeg;base64,"))
+        .or_else(|| avatar.strip_prefix("data:image/webp;base64,"))
+        .ok_or_else(|| AppError::invalid("invalid avatar"))?;
+    if base64::engine::general_purpose::STANDARD
+        .decode(payload)
+        .is_err()
+    {
+        return Err(AppError::invalid("invalid avatar"));
+    }
+    Ok(())
+}
+
 pub fn profile_json(profile: &Profile) -> Value {
     json!({
         "id": profile.id.to_hex(),
@@ -156,6 +180,7 @@ pub fn profile_json(profile: &Profile) -> Value {
         "createdAt": dt_ms(profile.created_at),
         "lastLoginAt": profile.last_login_at.map(dt_ms),
         "faviconColors": profile.favicon_colors,
+        "avatar": profile.avatar,
     })
 }
 
@@ -630,6 +655,16 @@ async fn update_me(
             "faviconColors",
             doc! { "svg": favicon.svg, "colors": colors },
         );
+    }
+
+    if let Some(avatar) = req.avatar {
+        if avatar.is_empty() {
+            // 前端“移除头像”传空串；写 null 让旧缓存/客户端自然回退到首字母头像。
+            update.insert("avatar", Bson::Null);
+        } else {
+            validate_avatar(&avatar)?;
+            update.insert("avatar", avatar);
+        }
     }
 
     if update.is_empty() {
