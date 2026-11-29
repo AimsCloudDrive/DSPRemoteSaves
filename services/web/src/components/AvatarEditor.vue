@@ -311,6 +311,8 @@ function reset() {
   dragging.value = false
   dropActive.value = false
   dragDepth = 0
+  // source 清空后画布不会自动重绘，必须显式擦除，否则再次打开会看到残留图片
+  canvasRef.value?.getContext('2d')?.clearRect(0, 0, STAGE, STAGE)
 }
 </script>
 

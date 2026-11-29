@@ -53,7 +53,7 @@ services:
     build:
       context: ../web
       dockerfile: Dockerfile
-    image: dsp-saves-web:2.2.3
+    image: dsp-saves-web:2.2.4
     container_name: dsp-saves-web
     restart: unless-stopped
     depends_on:
