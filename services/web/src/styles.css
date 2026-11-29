@@ -40,7 +40,8 @@
   --el-border-radius-base: 8px;
 }
 
-html.dark {
+html.dark,
+:root[data-theme='dark'] {
   --dsp-brand: #3b82f6;
   --dsp-brand-light: #93b4ff;
   --dsp-brand-strong: #1f4fba;

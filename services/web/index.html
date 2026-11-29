@@ -14,10 +14,12 @@
           var mode = localStorage.getItem('dsp.theme') || 'system'
           var systemDark =
             window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches
-          var dark = mode === 'dark' || (mode === 'system' && systemDark)
+          var theme = mode === 'dark' || (mode === 'system' && systemDark) ? 'dark' : 'light'
           var root = document.documentElement
-          root.classList.toggle('dark', dark)
-          root.style.colorScheme = dark ? 'dark' : 'light'
+          // data-theme 是业务主题状态；dark class 供 Element Plus 暗色变量使用
+          root.setAttribute('data-theme', theme)
+          root.classList.toggle('dark', theme === 'dark')
+          root.style.colorScheme = theme
         } catch (e) {
           /* 存储不可用时使用默认亮色 */
         }
