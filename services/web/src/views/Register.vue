@@ -60,7 +60,7 @@ import EmailCodeButton from '../components/EmailCodeButton.vue'
 import PasswordChecklist from '../components/PasswordChecklist.vue'
 import ConfirmPasswordStatus from '../components/ConfirmPasswordStatus.vue'
 import { useAuthStore } from '../stores/auth'
-import i18n from '../i18n'
+import { errorMessage } from '../api/client'
 
 const { t } = useI18n()
 const router = useRouter()
@@ -100,9 +100,7 @@ async function submit() {
     if (info.messageKey === 'password_weak' && info.payload?.missing?.length) {
       errorText.value = info.payload.missing.map((key) => t(`pwd.${key}`)).join('；')
     } else {
-      errorText.value = info.messageKey
-        ? i18n.global.t(`errors.${info.messageKey}`)
-        : (error as Error).message
+      errorText.value = errorMessage(error, (error as Error).message || t('common.failed'))
     }
   } finally {
     loading.value = false

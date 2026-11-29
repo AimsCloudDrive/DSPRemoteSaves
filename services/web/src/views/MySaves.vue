@@ -67,7 +67,7 @@
       v-else
       type="info"
       :closable="false"
-      :title="t('saves.uploadHint', { size: formatBytes(maxFileSize) })"
+      :title="t('saves.uploadHint', { size: formatBytes(maxFileSize), ext: allowedExtensionsLabel })"
       style="margin-bottom: 14px"
     />
 
@@ -146,7 +146,14 @@
       </template>
     </el-dialog>
 
-    <input ref="fileInput" type="file" multiple style="display: none" @change="onFilePicked" />
+    <input
+      ref="fileInput"
+      type="file"
+      multiple
+      :accept="acceptTypes"
+      style="display: none"
+      @change="onFilePicked"
+    />
   </div>
 </template>
 
@@ -194,8 +201,26 @@ const uploads = useUploadStore()
 const data = ref<SaveList | null>(null)
 // 单文件上限由管理端配置，这里从服务端读取后在提示里展示（不再写死 2GB）
 const maxFileSize = ref(2 * 1024 ** 3)
+// 默认扩展名与后端 Settings 初始化一致；后端 /user/stats 返回配置后会被覆盖。
+const DEFAULT_ALLOWED_EXTENSIONS = ['.dsv', '.moddsv', '.server']
+const allowedExtensions = ref<string[]>([...DEFAULT_ALLOWED_EXTENSIONS])
 const loading = ref(false)
 const fileInput = ref<HTMLInputElement | null>(null)
+
+// 文件选择器的 accept 只差一个开头的点；统一补上并转小写，空列表表示不限制。
+const normalizedExtensions = computed(() =>
+  allowedExtensions.value
+    .map((item) => {
+      const ext = item.trim().toLowerCase()
+      if (!ext) return ''
+      return ext.startsWith('.') ? ext : `.${ext}`
+    })
+    .filter((ext) => ext.length > 0),
+)
+const acceptTypes = computed(() => normalizedExtensions.value.join(','))
+const allowedExtensionsLabel = computed(() =>
+  normalizedExtensions.value.length ? normalizedExtensions.value.join(' / ') : t('saves.anyFile'),
+)
 
 // 上传队列存在全局 store（仅内存）：切到其他菜单后上传继续，切回来仍能看到进度。
 const tasks = computed(() => uploads.tasks)
@@ -232,7 +257,7 @@ async function load() {
       unwrap<SaveList>(
         api.get('/user/saves', { params: { page: query.page, pageSize: query.pageSize } }),
       ),
-      unwrap<{ maxFileSize?: number }>(api.get('/user/stats')),
+      unwrap<{ maxFileSize?: number; allowedExtensions?: string[] }>(api.get('/user/stats')),
     ])
     // 删除后当前页可能已空：回退到最后一页重拉，避免出现空页
     if (!saves.files?.length && (saves.total ?? 0) > 0 && query.page > 1) {
@@ -241,6 +266,7 @@ async function load() {
     }
     data.value = saves
     if (stats?.maxFileSize && stats.maxFileSize > 0) maxFileSize.value = stats.maxFileSize
+    if (stats?.allowedExtensions) allowedExtensions.value = stats.allowedExtensions
   } catch (error) {
     showError(error)
   } finally {
@@ -252,12 +278,28 @@ function pickFile() {
   fileInput.value?.click()
 }
 
+// 用户可在系统文件框里切到“所有文件”，所以选中后仍按服务端配置再校验一次。
+function isAllowedFile(file: File) {
+  const extensions = normalizedExtensions.value
+  if (!extensions.length) return true
+  const lowerName = file.name.toLowerCase()
+  return extensions.some((ext) => lowerName.endsWith(ext))
+}
+
 function onFilePicked(event: Event) {
   const input = event.target as HTMLInputElement
   const files = Array.from(input.files || [])
   input.value = ''
   if (!files.length) return
-  const skipped = uploads.enqueue(files, maxFileSize.value)
+  const unsupported = files.filter((file) => !isAllowedFile(file))
+  const supported = files.filter((file) => isAllowedFile(file))
+  if (unsupported.length) {
+    ElMessage.error(
+      t('saves.unsupportedBatch', { n: unsupported.length, ext: allowedExtensionsLabel.value }),
+    )
+  }
+  if (!supported.length) return
+  const skipped = uploads.enqueue(supported, maxFileSize.value)
   if (skipped) {
     ElMessage.error(
       t('saves.tooLargeBatch', { n: skipped, size: formatBytes(maxFileSize.value) }),
@@ -416,7 +458,7 @@ void apiBase
   padding: 0;
   border: 1px solid var(--el-border-color);
   border-radius: 8px;
-  background: #fff;
+  background: var(--dsp-surface);
   color: var(--el-color-primary);
   cursor: pointer;
 }
@@ -433,12 +475,12 @@ void apiBase
   padding: 0 4px;
   border-radius: 9px;
   background: var(--dsp-brand);
-  color: #fff;
+  color: var(--dsp-on-brand);
   font-size: 11px;
   line-height: 18px;
   text-align: center;
   font-weight: 600;
-  box-shadow: 0 0 0 2px #fff;
+  box-shadow: 0 0 0 2px var(--dsp-surface);
 }
 .upload-queue-header {
   display: flex;

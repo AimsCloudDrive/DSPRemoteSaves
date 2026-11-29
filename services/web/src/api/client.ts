@@ -33,8 +33,10 @@ export const api = axios.create({
 
 api.interceptors.request.use((config) => {
   const auth = useAuthStore()
+  config.headers = config.headers ?? {}
+  // 后端按 Accept-Language 生成 message；与前端当前语言保持一致。
+  config.headers['Accept-Language'] = i18n.global.locale.value
   if (auth.token) {
-    config.headers = config.headers ?? {}
     config.headers.Authorization = `Bearer ${auth.token}`
   }
   return config
@@ -110,11 +112,17 @@ export async function unwrap<T>(promise: Promise<{ data: ApiEnvelope<T> }>): Pro
   return body.payload as T
 }
 
-export function showError(error: unknown) {
-  const info = error as ApiErrorInfo
+/// 优先展示服务端返回的 message（如登录失败的具体原因），messageKey 仅作兜底。
+export function errorMessage(error: unknown, fallback?: string): string {
+  const info = error as Partial<ApiErrorInfo> | null | undefined
+  if (info?.message) return info.message
   const key = info?.messageKey
-  const text = key ? i18n.global.t(`errors.${key}`) : info?.message || i18n.global.t('common.failed')
-  ElMessage.error(text)
+  if (key && i18n.global.te(`errors.${key}`)) return i18n.global.t(`errors.${key}`)
+  return fallback ?? i18n.global.t('common.failed')
+}
+
+export function showError(error: unknown) {
+  ElMessage.error(errorMessage(error))
 }
 
 export function errorPayload<T = Record<string, unknown>>(error: unknown): T | undefined {

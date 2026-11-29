@@ -114,6 +114,15 @@ impl AppState {
         }
     }
 
+    /// 允许上传的扩展名：供用户门户构造文件选择器的 accept 规则。
+    /// 管理端清空该设置时返回空列表，前端按“不限制”处理。
+    pub async fn allowed_extensions(&self) -> Vec<String> {
+        match crate::repo::get_settings(&self.db).await.ok().flatten() {
+            Some(settings) => settings.allowed_extensions,
+            None => vec![".dsv".into(), ".moddsv".into(), ".server".into()],
+        }
+    }
+
     pub fn uptime_seconds(&self) -> i64 {
         (now_ms() - self.started_at) / 1000
     }

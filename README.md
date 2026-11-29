@@ -37,6 +37,7 @@ services/acc-rs/         后端（Rust/axum + MongoDB/Redis，纯 API 9998）
   └─ crates/acc-cli      运维 CLI（建管理员/对账/备份恢复/密钥轮换）
 services/web/            前端（Vue3 + Element Plus + Caddy:9999，与 acc-rs 同级独立目录）
 docs/DEPLOYMENT.md       自部署完整流程（公网+内网 FRP 架构）
+docs/RECOVERY.md         从备份恢复系统的逐步操作手册
 docs/rust-rewrite-*.md   设计方案与实施校正
 ```
 

@@ -4,8 +4,25 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="referrer" content="strict-origin-when-cross-origin" />
+    <meta name="color-scheme" content="light dark" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>DSP 云存档</title>
+    <script>
+      // 在样式加载前落定主题，避免亮/暗切换时出现白屏闪烁
+      ;(function () {
+        try {
+          var mode = localStorage.getItem('dsp.theme') || 'system'
+          var systemDark =
+            window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches
+          var dark = mode === 'dark' || (mode === 'system' && systemDark)
+          var root = document.documentElement
+          root.classList.toggle('dark', dark)
+          root.style.colorScheme = dark ? 'dark' : 'light'
+        } catch (e) {
+          /* 存储不可用时使用默认亮色 */
+        }
+      })()
+    </script>
   </head>
   <body>
     <div id="app"></div>

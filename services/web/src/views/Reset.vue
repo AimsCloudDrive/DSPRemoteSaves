@@ -45,9 +45,8 @@ import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import EmailCodeButton from '../components/EmailCodeButton.vue'
 import PasswordChecklist from '../components/PasswordChecklist.vue'
-import { api } from '../api/client'
+import { api, errorMessage } from '../api/client'
 import { envelopeHeaders, nonce, seal } from '../api/crypto'
-import i18n from '../i18n'
 
 const { t } = useI18n()
 const router = useRouter()
@@ -80,7 +79,11 @@ async function submit() {
       { headers: envelopeHeaders(sealed) },
     )
     if (response.data.code !== 0) {
-      throw { messageKey: response.data.messageKey, payload: response.data.payload }
+      throw {
+        messageKey: response.data.messageKey,
+        message: response.data.message,
+        payload: response.data.payload,
+      }
     }
     ElMessage.success(t('auth.resetSuccess'))
     router.push('/login')
@@ -89,9 +92,7 @@ async function submit() {
     if (info.messageKey === 'password_weak' && info.payload?.missing?.length) {
       errorText.value = info.payload.missing.map((key) => t(`pwd.${key}`)).join('；')
     } else {
-      errorText.value = info.messageKey
-        ? i18n.global.t(`errors.${info.messageKey}`)
-        : (error as Error).message
+      errorText.value = errorMessage(error, (error as Error).message || t('common.failed'))
     }
   } finally {
     loading.value = false

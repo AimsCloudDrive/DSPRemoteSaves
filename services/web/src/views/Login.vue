@@ -53,7 +53,7 @@ import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { useAuthStore } from '../stores/auth'
-import i18n from '../i18n'
+import { errorMessage } from '../api/client'
 
 const { t } = useI18n()
 const router = useRouter()
@@ -88,8 +88,7 @@ async function submit() {
       router.push(user.role === 'admin' ? '/' : '/my-saves')
     }
   } catch (error) {
-    const key = (error as { messageKey?: string }).messageKey
-    errorText.value = key ? i18n.global.t(`errors.${key}`) : (error as Error).message || t('common.failed')
+    errorText.value = errorMessage(error, t('common.failed'))
   } finally {
     loading.value = false
   }

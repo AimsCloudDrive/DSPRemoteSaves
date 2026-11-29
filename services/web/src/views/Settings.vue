@@ -46,7 +46,7 @@
           <div class="dsp-muted" style="font-size: 12px; margin-top: 10px">
             {{ t('settings.lastBackup') }}: {{ formatTime(overview?.backup.lastOkAt) }}
           </div>
-          <div v-if="overview?.backup.lastError" class="dsp-muted" style="font-size: 12px; color: #dc2626">
+          <div v-if="overview?.backup.lastError" class="dsp-muted dsp-danger-text" style="font-size: 12px">
             {{ overview.backup.lastError }}
           </div>
         </div>
