@@ -25,7 +25,7 @@ namespace DSPRemoteSaves
     {
         public const string GUID = "com.aims.remotesaves";
         public const string NAME = "RemoteSaves";
-        public const string VERSION = "2.2.2";
+        public const string VERSION = "3.0.1";
         public const string GAME_PROCESS = "DSPGAME.exe";
 
         #region Config Settings

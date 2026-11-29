@@ -43,8 +43,16 @@ def png_size(path):
 def main():
     if not os.path.exists(MANIFEST):
         fail("缺少 manifest.json")
-    with open(MANIFEST, encoding="utf-8") as fh:
-        manifest = json.load(fh)
+    # Thunderstore 按 UTF-8 读取 manifest：禁止 BOM 与 GBK 等编码
+    with open(MANIFEST, "rb") as fh:
+        raw = fh.read()
+    if raw.startswith(b"\xef\xbb\xbf"):
+        fail("manifest.json 不能带 UTF-8 BOM")
+    try:
+        raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        fail(f"manifest.json 必须是 UTF-8 无 BOM 编码：{exc}")
+    manifest = json.loads(raw.decode("utf-8"))
 
     # 允许用命令行覆盖版本号，并写回 manifest（免得上传后版本对不上）
     if len(sys.argv) > 1:

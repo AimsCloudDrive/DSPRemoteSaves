@@ -1,9 +1,7 @@
 {
   "name": "DSPRemoteSaves",
-  "version_number": "2.2.2",
-  "website_url": "https://github.com/AimsCloudDrive/DSPRemoteSaves",
-  "description": "Manual cloud save sync (F8 panel) with SM2/SM4 encrypted transfer. Requires a self-hosted acc-server. | 游戏内手动云存档同步面板，需自建服务端。",
-  "dependencies": [
-    "xiaoye97-BepInEx-5.4.17"
-  ]
+  "version_number": "3.0.1",
+  "website_url": "https://dsp.saves.nevermonarch.cn",
+  "description": "Manual cloud save sync (F8 panel) with SM2/SM4 encrypted transfer. Save portal: https://dsp.saves.nevermonarch.cn | Self-hosted acc-server also supported.",
+  "dependencies": ["xiaoye97-BepInEx-5.4.17"]
 }

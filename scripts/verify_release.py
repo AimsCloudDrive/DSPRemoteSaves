@@ -36,8 +36,18 @@ def check(label, ok, detail=""):
 
 def main():
     manifest_path = os.path.join(ROOT, "manifest.json")
-    with open(manifest_path, encoding="utf-8") as fh:
-        manifest = json.load(fh)
+    # Thunderstore 按 UTF-8 读取 manifest：禁止 BOM 与 GBK 等编码
+    with open(manifest_path, "rb") as fh:
+        manifest_raw = fh.read()
+    if manifest_raw.startswith(b"\xef\xbb\xbf"):
+        print("manifest.json 不能带 UTF-8 BOM")
+        raise SystemExit(1)
+    try:
+        manifest_raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        print(f"manifest.json 必须是 UTF-8 无 BOM 编码：{exc}")
+        raise SystemExit(1)
+    manifest = json.loads(manifest_raw.decode("utf-8"))
 
     version = sys.argv[1] if len(sys.argv) > 1 else manifest["version_number"]
     name = manifest["name"]

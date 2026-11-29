@@ -1,5 +1,18 @@
 # Changelog
 
+## 3.0.1
+
+- 3.0.0 已上传，Thunderstore 不允许覆盖，递增版本重新发布
+- manifest 描述改为纯 ASCII，规避编辑器转码/GBK 导致的 UTF-8 解码错误
+- 打包脚本增加 manifest UTF-8 无 BOM 预检
+
+## 3.0.0
+
+- 系统架构更新：后端为纯 API（9998），前端由 Caddy 独立托管（9999），公网统一通过存档管理地址访问
+- 存档管理地址：**https://dsp.saves.nevermonarch.cn**（插件 `Remote ServerURL` 同样填此地址，不带 API 路径）
+- `manifest.json` 的 `website_url` 指向存档管理地址，README 增加玩家入口与配置说明
+- 插件版本号同步升至 3.0.0（游戏内日志与发布包保持一致）
+
 ## 2.2.2
 
 - 版本号递增重新发布，内容与 2.2.1 一致

@@ -1,16 +1,21 @@
 # DSPRemoteSaves —— 戴森球计划云存档
 
-戴森球计划（Dyson Sphere Program）的 BepInEx 云存档插件 + 全新 Rust 后端，采用国密算法（SM2/SM3/SM4）保护账号密码传输，支持多版本存档、网页管理端与用户门户。后端为纯 API（9998），前端由 Caddy 独立托管（9999）。
+戴森球计划（Dyson Sphere Program）的 BepInEx 云存档插件 + 全新 Rust 后端，采用国密算法（SM2/SM3/SM4）保护账号密码传输，支持多版本存档、网页管理端与用户门户。系统架构已更新：后端为纯 API（9998），前端由 Caddy 独立托管（9999），公网统一通过下方地址访问。
 
-> **这不是开箱即用的插件** —— 它需要连接一台自建的 `acc-server` 才能工作。
-> **Not plug-and-play: this mod requires a self-hosted `acc-server` backend.**
-> 没有配置服务器地址时，游戏内面板会提示「未配置服务器地址」。服务端部署见 [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)。
+## 存档管理地址 / Save Management Portal
+
+**https://dsp.saves.nevermonarch.cn**
+
+- 在该地址注册/登录、管理云端存档；插件的 `Server → Remote ServerURL` 也填这个地址（**不要**带 `/dsp.saves/api` 路径）。
+- **插件需要连接 `acc-server` 才能工作** —— 可直接使用上面的公共存档管理地址，也可按 [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) 自建服务端。
+- **Not plug-and-play:** the mod needs an `acc-server` backend — use the hosted portal above, or self-host it.
+- 没有配置服务器地址时，游戏内面板会提示「未配置服务器地址」。
 
 ## 安装 / Installation
 
 1. 安装 BepInEx（Thunderstore 上为 `xiaoye97-BepInEx`；手动装则把 `BepInEx/`、`winhttp.dll`、`doorstop_config.ini` 放到游戏根目录）
 2. 把 `DSPRemoteSaves.dll` 放进 `BepInEx/plugins/DSPRemoteSaves/`
-3. 启动游戏，按 `F1` 打开配置，填写 `Server → Remote ServerURL`、`User → Username`、`User → Password`
+3. 在 [存档管理地址](https://dsp.saves.nevermonarch.cn) 注册账号；启动游戏后按 `F1` 打开配置，填写 `Server → Remote ServerURL` = `https://dsp.saves.nevermonarch.cn`、`User → Username`、`User → Password`
 4. 按 `F8` 打开云存档同步面板
 
 用 r2modman 安装会自动带上 BepInEx 依赖，装完只需填服务器信息即可。
@@ -43,7 +48,7 @@ docs/rust-rewrite-*.md   设计方案与实施校正
 
 ## 快速开始
 
-1. **玩家**：把 `DSPRemoteSaves.dll` 放入 `BepInEx/plugins/`，在 `BepInEx/config/com.aims.remotesaves.cfg` 填写服务器地址（如 `http://host:9999`，**不带** API 路径）、账号密码；进入游戏后按 `F8` 打开面板
+1. **玩家**：把 `DSPRemoteSaves.dll` 放入 `BepInEx/plugins/`，在 `BepInEx/config/com.aims.remotesaves.cfg` 填写服务器地址 `https://dsp.saves.nevermonarch.cn`（自建服务则填自己的地址，**不带** API 路径）、账号密码；进入游戏后按 `F8` 打开面板
 2. **服务端自部署**：见 [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md)
 3. **开发构建**：
 
@@ -63,7 +68,7 @@ cd services/web && npm install && npm run build
 | 配置项 | 默认值 | 说明 |
 | --- | --- | --- |
 | `General` / `PanelHotkey` | `F8` | 打开/关闭云存档面板的快捷键 |
-| `Server` / `Remote ServerURL` | 空 | 服务器地址，**不带** API 路径 |
+| `Server` / `Remote ServerURL` | 空 | 服务器地址，例如 `https://dsp.saves.nevermonarch.cn`（**不带** API 路径） |
 | `User` / `Username`、`Password` | 空 | 账号密码（密码国密封装传输） |
 | `Performance` / `SyncFileExtensions` | `.dsv,.moddsv,.server` | 面板中显示的文件扩展名 |
 | `Performance` / `MaxParallelUploadCount` | `3` | 同时上传的存档数量上限，超出排队 |
