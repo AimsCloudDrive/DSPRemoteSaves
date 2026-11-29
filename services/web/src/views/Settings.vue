@@ -15,11 +15,16 @@
           <el-form-item :label="`${t('settings.defaultQuota')} (GB)`">
             <el-input-number v-model="form.quotaGb" :min="0.1" :step="0.5" :precision="2" style="width: 220px" />
           </el-form-item>
-          <el-form-item :label="`${t('settings.maxFileSize')} (GB)`">
+          <el-form-item>
+            <template #label>
+              <div class="field-label-with-hint">
+                <span>{{ `${t('settings.maxFileSize')} (GB)` }}</span>
+                <span class="dsp-muted field-hint">
+                  {{ t('settings.maxFileSizeHint', { size: `${serverMaxGb} GB` }) }}
+                </span>
+              </div>
+            </template>
             <el-input-number v-model="form.maxFileGb" :min="0.5" :max="serverMaxGb" :step="0.5" :precision="2" style="width: 220px" />
-            <div class="dsp-muted" style="font-size: 12px; margin-top: 4px">
-              {{ t('settings.maxFileSizeHint', { size: `${serverMaxGb} GB` }) }}
-            </div>
           </el-form-item>
           <el-form-item :label="t('settings.allowedExtensions')">
             <el-input v-model="form.extensions" :placeholder="t('settings.extensionsHint')" />
@@ -148,6 +153,19 @@ onMounted(load)
 </script>
 
 <style scoped>
+/* 单文件上限的服务端限制提示跟随标签显示，不再占用输入框右侧空间 */
+.field-label-with-hint {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+}
+
+.field-hint {
+  font-size: 12px;
+  font-weight: 400;
+}
+
 @media (max-width: 1024px) {
   .settings-grid {
     grid-template-columns: 1fr !important;
